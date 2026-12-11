@@ -44,7 +44,7 @@
   const tile = (slug, pic) => {
     const p = bySlug[slug]; if (!p) return "";
     return `<a class="tile" href="${url(slug)}" data-view>
-      <div class="ph"><img src="${sz(pic === "wide" ? p.wide : p.thumb, pic === "wide" ? 2048 : 1200)}" alt="${esc(p.title)}, ${esc(p.subtitle)}" loading="lazy"></div>
+      <div class="ph"><img crossorigin="anonymous" src="${sz(pic === "wide" ? p.wide : p.thumb, pic === "wide" ? 2048 : 1200)}" alt="${esc(p.title)}, ${esc(p.subtitle)}" loading="lazy"></div>
       <div class="cap"><div><h3>${esc(p.title)}</h3><p class="mono">${esc(p.subtitle)}</p></div><span class="yr mono">${p.year}</span></div>
     </a>`;
   };
@@ -65,7 +65,7 @@
         <div class="strip">
           <div class="bigtitle">All<br><em>work</em></div>
           ${P.map((p, i) => `<a class="it" href="${url(p.slug)}" data-view>
-            <div class="pic"><img src="${sz(p.thumb, 800)}" alt="${esc(p.title)}" loading="lazy"></div>
+            <div class="pic"><img crossorigin="anonymous" src="${sz(p.thumb, 800)}" alt="${esc(p.title)}" loading="lazy"></div>
             <h3>${esc(p.title)}</h3>
             <span class="num mono">${String(i + 1).padStart(2, "0")} / ${esc(p.subtitle)}</span>
           </a>`).join("")}
@@ -113,7 +113,7 @@
       ${chrome()}
       <div class="ptop" id="top"><a class="back mono" href="${root}">← Brand designer</a><a class="logo" href="${root}">Raghav Goyal</a><span class="r mono">${S.handle}</span></div>
       <main class="main">
-        <div class="phero"><img src="${sz(p.hero, 2048)}" alt="${esc(p.title)}"></div>
+        <div class="phero"><img crossorigin="anonymous" src="${sz(p.hero, 2048)}" alt="${esc(p.title)}"></div>
         <div class="ptitle"><h1>${chars(p.title)}</h1><p class="mono">${esc(p.subtitle)}</p></div>
         <div class="pinfo">
           <div class="card"><p class="desc">${esc(p.description)}</p></div>
@@ -122,13 +122,13 @@
             <div><dt>Deliverables</dt><dd>${esc(p.deliverables)}</dd></div><div><dt>Role</dt><dd>${esc(p.role)}</dd></div>
           </dl></div>
         </div>
-        ${big ? `<div class="pimg"><img src="${sz(big, 2048)}" alt="${esc(p.title)} work" loading="lazy"></div>` : ""}
+        ${big ? `<div class="pimg"><img crossorigin="anonymous" src="${sz(big, 2048)}" alt="${esc(p.title)} work" loading="lazy"></div>` : ""}
         ${story[0] ? storyBlock(story[0]) : ""}
-        ${pair.length ? `<div class="pair2">${pair.map(s => `<div class="pimg"><img src="${sz(s, 1600)}" alt="${esc(p.title)} work" loading="lazy"></div>`).join("")}</div>` : ""}
+        ${pair.length ? `<div class="pair2">${pair.map(s => `<div class="pimg"><img crossorigin="anonymous" src="${sz(s, 1600)}" alt="${esc(p.title)} work" loading="lazy"></div>`).join("")}</div>` : ""}
         ${story.slice(1).map(storyBlock).join("")}
-        ${rest.map(s => `<div class="pimg"><img src="${sz(s, 2048)}" alt="${esc(p.title)} work" loading="lazy"></div>`).join("")}
+        ${rest.map(s => `<div class="pimg"><img crossorigin="anonymous" src="${sz(s, 2048)}" alt="${esc(p.title)} work" loading="lazy"></div>`).join("")}
         <a class="next" href="${url(nx.slug)}" data-view>
-          <img src="${sz(nx.wide, 2048)}" alt="" loading="lazy">
+          <img crossorigin="anonymous" src="${sz(nx.wide, 2048)}" alt="" loading="lazy">
           <div class="t"><span class="mono">Next project</span><h2>${chars(nx.title)}</h2><span class="mono">${esc(nx.subtitle)}</span></div>
         </a>
       </main>
@@ -241,21 +241,13 @@
 
   /* ---------- scroll velocity (skew + marquee) ---------- */
   let vel = 0;
-  const skewers = $$(".tile, .pimg");
-  const skewSet = skewers.map(el => gsap.quickTo(el, "skewY", { duration: .5, ease: "power3" }));
-  ScrollTrigger.create({ onUpdate: s => { vel = s.getVelocity(); const k = gsap.utils.clamp(-3, 3, vel / -500); skewSet.forEach(f => f(k)); } });
+  ScrollTrigger.create({ onUpdate: s => { vel = s.getVelocity(); } });
 
   /* ---------- home scroll choreography ---------- */
   if (page === "home") {
-    // hero: shrinks into a rounded card, headline words scatter
-    const ht = gsap.timeline({ scrollTrigger: { trigger: ".hero", start: "top top", end: "bottom top", scrub: true } });
-    ht.to(".hero-media", { clipPath: "inset(6% 4% 6% 4% round 28px)", ease: "none" }, 0)
-      .to(".hero-media video", { scale: 1, yPercent: 12, ease: "none" }, 0)
-      .to(".hero-inner", { yPercent: -30, ease: "none" }, 0)
-      .to(".hero .sub, .hero .ctas, .scroll-hint, .hero .year", { opacity: 0, ease: "none", duration: .4 }, 0);
-    $$(".hero h1 .word").forEach((w, i) => {
-      ht.to(w, { yPercent: gsap.utils.random(-260, -80), xPercent: gsap.utils.random(-40, 40), rotate: gsap.utils.random(-25, 25), opacity: 0, ease: "power1.in" }, 0.05 + (i % 3) * .03);
-    });
+    // hero: scrolls away normally, video drifts a little slower
+    gsap.to(".hero-media video", { yPercent: 15, ease: "none", scrollTrigger: { trigger: ".hero", start: "top top", end: "bottom top", scrub: true } });
+    gsap.to(".hero-inner", { yPercent: -12, opacity: .2, ease: "none", scrollTrigger: { trigger: ".hero", start: "top top", end: "bottom top", scrub: true } });
 
     // nav hides going down, comes back going up
     let shown = true;
@@ -301,23 +293,6 @@
       gsap.from(li.children, { opacity: 0, y: 12, duration: .8, stagger: .06, delay: i * .1, scrollTrigger: { trigger: li, start: "top 90%" } });
     });
   }
-
-  /* ---------- shared: tiles / images reveal + parallax ---------- */
-  $$(".tile, .pimg").forEach(el => {
-    const img = $("img", el);
-    gsap.fromTo(el, { clipPath: "inset(16% 10% 16% 10% round 24px)" }, { clipPath: "inset(0% 0% 0% 0% round 8px)", ease: "none", scrollTrigger: { trigger: el, start: "top bottom", end: "top 35%", scrub: true } });
-    if (el.classList.contains("tile")) {
-      gsap.fromTo(img, { yPercent: -8, scale: 1.3 }, { yPercent: 8, scale: 1, ease: "none", scrollTrigger: { trigger: el, start: "top bottom", end: "bottom top", scrub: true } });
-    } else {
-      gsap.fromTo(img, { scale: 1.25 }, { scale: 1, ease: "none", scrollTrigger: { trigger: el, start: "top bottom", end: "bottom 40%", scrub: true } });
-    }
-  });
-  // hover zoom on tiles
-  $$(".tile").forEach(t => {
-    const img = $("img", t);
-    t.addEventListener("pointerenter", () => gsap.to(img, { filter: "brightness(.85)", duration: .5 }));
-    t.addEventListener("pointerleave", () => gsap.to(img, { filter: "brightness(1)", duration: .5 }));
-  });
 
   // Revelo-style scrub: words rise 70px and fade in as you scroll
   $$(".reveal-text").forEach(el => {

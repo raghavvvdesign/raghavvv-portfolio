@@ -192,3 +192,9 @@ html.loaded .loader{display:none}
 }
 @media (max-width:520px){.ptop{grid-template-columns:auto 1fr}.ptop .r{display:none}.ptop .logo{font-size:26px;text-align:right}}
 .cw{display:inline-block;white-space:nowrap}.sp{display:inline-block;width:.22em}
+/* webgl bend layer */
+.gl-canvas{position:fixed;inset:0;width:100%;height:100%;z-index:2;pointer-events:none}
+html.gl .main{background:transparent}
+.tile.gl-on,.pimg.gl-on{background:transparent;clip-path:none}
+.tile.gl-on img,.pimg.gl-on img{opacity:0}
+.card.gl-on{background:transparent!important}
