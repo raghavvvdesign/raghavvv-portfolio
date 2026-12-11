@@ -8,6 +8,8 @@
   const esc = (t = "") => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const bySlug = Object.fromEntries(P.map(p => [p.slug, p]));
   const url = slug => `${root}projects/${slug}/`;
+  // Framer CDN resizes on the fly; gifs stay as-is so they keep animating
+  const sz = (u, w) => /\.gif$/i.test(u) ? u : `${u}?scale-down-to=${w}`;
   const arrow = `<svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M1 9L9 1M9 1H2.5M9 1V7.5" stroke="currentColor" stroke-width="1.4"/></svg>`;
   const rollLink = (href, label, attrs = "") => `<a href="${href}" ${attrs}><span>${label}</span><span aria-hidden="true">${label}</span></a>`;
 
@@ -42,7 +44,7 @@
   const tile = (slug, pic) => {
     const p = bySlug[slug]; if (!p) return "";
     return `<a class="tile" href="${url(slug)}" data-view>
-      <div class="ph"><img src="${pic === "wide" ? p.wide : p.thumb}" alt="${esc(p.title)}, ${esc(p.subtitle)}" loading="lazy"></div>
+      <div class="ph"><img src="${sz(pic === "wide" ? p.wide : p.thumb, pic === "wide" ? 2048 : 1200)}" alt="${esc(p.title)}, ${esc(p.subtitle)}" loading="lazy"></div>
       <div class="cap"><div><h3>${esc(p.title)}</h3><p class="mono">${esc(p.subtitle)}</p></div><span class="yr mono">${p.year}</span></div>
     </a>`;
   };
@@ -63,7 +65,7 @@
         <div class="strip">
           <div class="bigtitle">All<br><em>work</em></div>
           ${P.map((p, i) => `<a class="it" href="${url(p.slug)}" data-view>
-            <div class="pic"><img src="${p.thumb}" alt="${esc(p.title)}" loading="lazy"></div>
+            <div class="pic"><img src="${sz(p.thumb, 800)}" alt="${esc(p.title)}" loading="lazy"></div>
             <h3>${esc(p.title)}</h3>
             <span class="num mono">${String(i + 1).padStart(2, "0")} / ${esc(p.subtitle)}</span>
           </a>`).join("")}
@@ -111,7 +113,7 @@
       ${chrome()}
       <div class="ptop" id="top"><a class="back mono" href="${root}">← Brand designer</a><a class="logo" href="${root}">Raghav Goyal</a><span class="r mono">${S.handle}</span></div>
       <main class="main">
-        <div class="phero"><img src="${p.hero}" alt="${esc(p.title)}"></div>
+        <div class="phero"><img src="${sz(p.hero, 2048)}" alt="${esc(p.title)}"></div>
         <div class="ptitle"><h1>${chars(p.title)}</h1><p class="mono">${esc(p.subtitle)}</p></div>
         <div class="pinfo">
           <div class="card"><p class="desc">${esc(p.description)}</p></div>
@@ -120,13 +122,13 @@
             <div><dt>Deliverables</dt><dd>${esc(p.deliverables)}</dd></div><div><dt>Role</dt><dd>${esc(p.role)}</dd></div>
           </dl></div>
         </div>
-        ${big ? `<div class="pimg"><img src="${big}" alt="${esc(p.title)} work" loading="lazy"></div>` : ""}
+        ${big ? `<div class="pimg"><img src="${sz(big, 2048)}" alt="${esc(p.title)} work" loading="lazy"></div>` : ""}
         ${story[0] ? storyBlock(story[0]) : ""}
-        ${pair.length ? `<div class="pair2">${pair.map(s => `<div class="pimg"><img src="${s}" alt="${esc(p.title)} work" loading="lazy"></div>`).join("")}</div>` : ""}
+        ${pair.length ? `<div class="pair2">${pair.map(s => `<div class="pimg"><img src="${sz(s, 1600)}" alt="${esc(p.title)} work" loading="lazy"></div>`).join("")}</div>` : ""}
         ${story.slice(1).map(storyBlock).join("")}
-        ${rest.map(s => `<div class="pimg"><img src="${s}" alt="${esc(p.title)} work" loading="lazy"></div>`).join("")}
+        ${rest.map(s => `<div class="pimg"><img src="${sz(s, 2048)}" alt="${esc(p.title)} work" loading="lazy"></div>`).join("")}
         <a class="next" href="${url(nx.slug)}" data-view>
-          <img src="${nx.wide}" alt="" loading="lazy">
+          <img src="${sz(nx.wide, 2048)}" alt="" loading="lazy">
           <div class="t"><span class="mono">Next project</span><h2>${chars(nx.title)}</h2><span class="mono">${esc(nx.subtitle)}</span></div>
         </a>
       </main>
