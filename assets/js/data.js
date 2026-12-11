@@ -64,7 +64,7 @@ window.PROJECTS = [
     slug: "nomu", title: "Nomu", subtitle: "Brand Identity & Packaging Design for Japanese Matcha Brand",
     client: "Self-initiated", year: "2025", role: "Creative Direction",
     deliverables: "Naming, Branding, Packaging", accent: "#DD7399",
-    thumb: F + "tT1SKI4OGFMSGRh1brrALvEImz8.png", wide: F + "NBo5cy69ZZoh9DiesBh3uMyD7k.png",
+    thumb: F + "NBo5cy69ZZoh9DiesBh3uMyD7k.png", wide: F + "NBo5cy69ZZoh9DiesBh3uMyD7k.png",
     hero: F + "tcOT4SjJtrkrlJs3YAQcNmg59M8.gif",
     images: [F + "dcpLiBeFVEYmFCh6KNhwHRmA31A.gif", F + "aZPh684AZofN44mEahiECP91NQ.png", F + "HyusmCLDDBLIxMTKGtIXiYqQRc.png", F + "6r4iCtbpw2LiqLAgQ3iqVhdKqM.png"],
     description: "Most matcha brands compete for the same morning slot, using the same language. The space is crowded and the positioning is predictable. NŌMU needed an identity that carved out a completely different moment in the day.",
