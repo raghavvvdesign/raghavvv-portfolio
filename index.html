@@ -17,24 +17,7 @@
 <meta name="theme-color" content="#232323">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 8h12l3 4h13v16H2z' fill='%23DD7399'/%3E%3C/svg%3E">
 <link rel="preload" href="fonts/LeagueGothic-Regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/InstrumentSerif-Italic.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/PTMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/InterTight-Regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/InterTight-Medium.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="img/grain-folder.png" as="image">
-<link rel="preload" href="img/grain-desk.png" as="image">
 <link rel="stylesheet" href="site.css?v=9cafc2eb">
-<script>
-/* the cover prints start downloading straight away, at the size this screen needs (same sums as size() and thumbs() in site.js) */
-if (!location.hash) {
-  const W = innerWidth, H = innerHeight, f = W <= 760 ? Math.min(W * .84, H * .62) : Math.min(W * .56, H * (W <= 1100 ? .85 : 1.05), (H / 2 - 86) / .3712, 1000), d = Math.min(devicePixelRatio || 1, 3);
-  window.early = {};
-  for (const [n, a] of Object.entries({ alv_hero: 1.072, br_bag: 0.466, nc_chef: 1.977, ae_bag: 0.96, pn_hero: 1.072, rl_tote: 0.962, cc_call: 1.977, nm_boxes: 1.977, bh_hero: 1.07 })) {
-    const p = Math.max(f * .235, f * .235 * 1.22 * a) * d * 2, u = `img/cover/${n}-${[240, 360, 540, 800].find(s => s >= p) || 800}.webp`;
-    early[u] = fetch(u, { priority: 'low' }); early[u].catch(() => {});
-  }
-}
-</script>
 </head>
 <body class="at-cover wait">
 <div id="desk" aria-hidden="true"></div>
@@ -80,7 +63,7 @@ if (!location.hash) {
         <div><span>Based in</span><b>India, working worldwide</b></div>
       </div>
     </div>
-    <div class="c-pic"><img data-later="img/portrait-s.webp 800w, img/portrait.webp 1500w" data-sizes="(max-width:760px) 90vw, 34vw" alt="Raghav Goyal"></div>
+    <div class="c-pic"><img src="img/portrait-s.webp" srcset="img/portrait-s.webp 800w, img/portrait.webp 1500w" sizes="(max-width:760px) 90vw, 34vw" alt="Raghav Goyal"></div>
   </section>
 </main>
 
@@ -90,6 +73,6 @@ if (!location.hash) {
 <script src="vendor/gsap.min.js"></script>
 <script src="images.js?v=e27bab64"></script>
 <script src="data.js?v=ca69722c"></script>
-<script src="site.js?v=79447688"></script>
+<script src="site.js?v=e3de5b88"></script>
 </body>
 </html>
