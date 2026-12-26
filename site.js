@@ -151,13 +151,13 @@ async function cards() {
 }
 /* full-quality pictures for the grid: one at the widest a tile gets, one made exactly for the resting grid */
 let filled = false;
-function fill() {
+function fill(gently) {
   filled = true; const was = [hot, filter]; filter = 'All'; hot = null; const g = gridRects(), todo = tiles.map(t => { const n = t.p.tile; hot = t.p.id; const b = gridRects()[hot]; return [t, need(n, g[hot].w, g[hot].h), need(n, b.w, b.h)]; }); [hot, filter] = was;
-  const one = async () => { const j = todo.shift(); if (!j) return; const [t, r, b] = j;
+  const one = async () => { while (gently && state.page === 'cover' && (intro || tiles.some(t => gsap.isTweening(t)))) await new Promise(r => setTimeout(r, 150)); const j = todo.shift(); if (!j) return; const [t, r, b] = j;
     if (!(t.bw >= b * .98)) { t.bw = b; t.big = await photo(t.p.tile, b).catch(() => t.big); }
     if (t.rw !== r) { t.rw = r; t.rest = null; t.rest = await photo(t.p.tile, r).catch(() => null); }
     dirty = true; return one(); };
-  return Promise.all([one(), one()]);
+  return Promise.all(gently ? [one()] : [one(), one()]);
 }
 /* the filtered grids show fewer, larger tiles, which need a larger picture */
 const widen = () => tiles.forEach(async t => { const r = spots?.[t.p.id], b = r && need(t.p.tile, r.w, r.h) * (filter === 'All' ? 1 : 1.25); if (!r || b <= t.bw * 1.02) return; t.bw = b; const f = await photo(t.p.tile, b).catch(() => null); if (f && t.bw === b) { t.big = f; dirty = true; crisp = false; } });
@@ -230,26 +230,44 @@ function toCover(first) {
   $$('[data-f]').forEach(x => x.setAttribute('aria-pressed', x.dataset.f === 'All'));
   tiles.forEach(t => { t.on = true; t.n.tabIndex = -1; t.n.style.visibility = ''; });
   [fF, fB, pol].forEach(n => n.hidden = false); $('#open').tabIndex = 0;
-  const R = folderRects(), tl = intro = gsap.timeline({ paused: !!first, onComplete: () => { intro = null; if (!touch && fF.matches(':hover')) peekFolder(.09); } });
-  if (first) {
-    tiles.forEach((t, i) => { place(t, { ...R[i], y: R[i].y + css('--fh') * .6 }); });
-    gsap.set(work, { yPercent: 101 }); gsap.set(pol, { rotation: -5 }); layer.style.visibility = 'hidden'; /* the prints wait inside until the folder has landed */
-    tl.set(layer, { visibility: '' }, .72).from([fB, fF], { y: innerHeight * .9, duration: 1.1, ease: 'expo.out' }, 0)
-      .from(pol, { y: -innerHeight, rotation: 14, duration: .9, ease: 'expo.out' }, .35);
-    tiles.forEach((t, i) => tl.to(t, { y: R[i].y, duration: .9, ease: 'back.out(1.5)', onUpdate: draw, onUpdateParams: [t] }, .75 + i * .045));
-    /* everything is painted once off screen before it starts to move */
-    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => tl.play(), 160)));
-  } else {
-    gsap.set(front, { rotationX: 0 }); gsap.set(pol, { rotation: -5 });
-    tl.to(work, { yPercent: 101, duration: .8, ease: 'expo.inOut' }, 0)
-      .fromTo([fB, fF], { y: innerHeight }, { y: 0, duration: .9, ease: 'expo.out' }, .15)
-      .fromTo(pol, { y: -innerHeight }, { y: 0, duration: .9, ease: 'expo.out' }, .4);
-    tiles.forEach((t, i) => move(t, R[i], { duration: .9, delay: .1 + i * .025, ease: 'expo.inOut' }));
-  }
+  const R = folderRects(); if (first) { intro = { kill() { leave?.(); } }; tiles.forEach((t, i) => place(t, R[i])); gsap.set(work, { yPercent: 101 }); gsap.set(pol, { rotation: -5 }); entrance(R); return; }
+  gsap.set(front, { rotationX: 0 }); gsap.set(pol, { rotation: -5 });
+  const tl = intro = gsap.timeline({ onComplete: landed });
+  tl.to(work, { yPercent: 101, duration: .8, ease: 'expo.inOut' }, 0)
+    .fromTo([fB, fF], { y: innerHeight }, { y: 0, duration: .9, ease: 'expo.out' }, .15)
+    .fromTo(pol, { y: -innerHeight }, { y: 0, duration: .9, ease: 'expo.out' }, .4);
+  tiles.forEach((t, i) => move(t, R[i], { duration: .9, delay: .1 + i * .025, ease: 'expo.inOut' }));
+}
+const landed = () => { intro = null; if (!touch && fF.matches(':hover')) peekFolder(.09); };
+/* the entrance. Every piece is a finished picture that the browser slides by itself, so nothing else going on while the page loads can hold it up.
+   The first time anything is drawn the graphics card also has to set itself up, so the cover is first drawn in place behind a veil that looks
+   like the empty desk, and the entrance starts once frames arrive evenly */
+let leave = null; /* ends the entrance at once, wherever it is */
+function entrance(R) {
+  const veil = el('div', 'veil'), shaking = [], going = [], prints = [];
+  const whole = tiles.every(t => t.card); if (whole) tiles.forEach((t, i) => { const { b } = t.card, r = R[i], c = document.createElement('canvas'); c.className = 'print'; c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0);
+    c.style.cssText = `width:${b.width / dpr}px;height:${b.height / dpr}px;left:${Math.round((r.x + r.w / 2) * dpr - b.width / 2) / dpr}px;top:${Math.round((r.y + r.h / 2) * dpr - b.height / 2) / dpr}px`; prints.push(c); });
+  layer.append(...prints); document.body.append(veil); if (whole) cv.style.opacity = 0;
+  const parts = [fB, fF, pol, ...prints], still = n => n === pol ? 'rotate(-5deg)' : 'none', run = (n, k, o) => { const a = n.animate(k, { fill: 'backwards', ...o }); going.push(a); return a; };
+  parts.forEach(n => shaking.push(n.animate([{ transform: `translate3d(0,.4px,0) ${n === pol ? still(n) : ''}` }, { transform: `translate3d(0,0,0) ${n === pol ? still(n) : ''}` }], { duration: 120, iterations: Infinity })));
+  let over = false; leave = () => { if (over) return; over = true; leave = null; veil.remove();
+    const dy = parts.map(n => new DOMMatrix(getComputedStyle(n).transform).m42); [...shaking, ...going].forEach(a => a.cancel()); cv.style.opacity = '';
+    parts.forEach((n, i) => { if (Math.abs(dy[i]) < 1) return; if (i < 3) gsap.set(n, { y: dy[i] }); else place(tiles[i - 3], { ...R[i - 3], y: R[i - 3].y + dy[i] }); }); /* opened halfway: carry on from where things are */
+    dirty = true; prints.length && requestAnimationFrame(() => prints.forEach(c => c.remove())); };
+  const ready = new Promise(ok => { const gaps = []; let last = 0, t0 = 0, even = 0, n = 0;
+    const tick = now => { t0 ||= now; if (last) gaps.push(now - last); last = now; n++; const usual = [...gaps].sort((a, b) => a - b)[gaps.length >> 1] || 0;
+      even = gaps.length > 3 && gaps.at(-1) < Math.min(usual * 1.5 + 1, 26) ? even + 1 : 0;
+      n > 14 && even > 9 || now - t0 > 1400 || over ? ok() : requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+  ready.then(() => { if (over) return; const H = innerHeight, out = 'cubic-bezier(.16,1,.3,1)', low = css('--fh') * .6, q = calm ? 0 : 1;
+    [fB, fF].forEach(n => run(n, [{ transform: `translate3d(0,${H * .9}px,0)` }, { transform: 'translate3d(0,0,0)' }], { duration: 1100 * q, easing: out }));
+    run(pol, [{ transform: `translate3d(0,${-H}px,0) rotate(14deg)` }, { transform: 'translate3d(0,0,0) rotate(-5deg)' }], { duration: 900 * q, delay: 350 * q, easing: out });
+    prints.forEach((c, i) => { const o = { duration: 900 * q, delay: (750 + i * 45) * q }; run(c, [{ transform: `translate3d(0,${low}px,0)` }, { transform: 'translate3d(0,0,0)' }], { ...o, easing: 'cubic-bezier(.34,1.42,.5,1)' }); run(c, [{ opacity: 0 }, { opacity: 1 }], { ...o, easing: 'step-start' }); });
+    shaking.forEach(a => a.cancel()); veil.remove();
+    Promise.all(going.map(a => a.finished)).then(() => { leave?.(); landed(); }, () => {}); });
 }
 function openFolder(quick) {
   state.page = 'work'; const done = () => { [fF, fB, pol].forEach(n => n.hidden = true); gsap.set([fF, fB, pol], { y: 0 }); state.busy = false; };
-  intro?.kill(); intro = null; layer.style.visibility = ''; gsap.killTweensOf([fF, fB, pol, work, front]); $('#open').tabIndex = -1;
+  intro?.kill(); intro = null; gsap.killTweensOf([fF, fB, pol, work, front]); $('#open').tabIndex = -1;
   if (quick) { document.body.classList.remove('at-cover'); gsap.set(work, { yPercent: 0 }); const g = spots = gridRects(); tiles.forEach(t => { place(t, g[t.p.id]); t.n.tabIndex = 0; }); tabs = true; if (!filled) fill(); return done(); }
   state.busy = true; if (!filled) fill(); gsap.delayedCall(1.75, () => { if (state.page !== 'cover') { tabs = true; dirty = true; } });
   tiles.forEach((t, i) => { const up = folderRects(.28)[i]; gsap.to(t, { y: up.y, duration: .4, delay: i * .015, ease: 'power3.out', overwrite: true, onUpdate: draw, onUpdateParams: [t] }); });
@@ -520,8 +538,8 @@ let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() 
 
 size(); fitCanvas();
 const start = () => { const to = byId[location.hash.slice(1)] ? location.hash.slice(1) : ''; plain('replaceState', to); /* only links to one project skip the cover */
-  size(); document.body.classList.remove('wait'); route(to, true); setTimeout(() => filled || fill(), to ? 0 : 2600);
-  const ahead = () => setTimeout(() => { line.push(...PROJECTS.flatMap(p => shots(p, 1)), ...PROJECTS.flatMap(p => shots(p))); fetchAhead(); }, 3500);
+  size(); document.body.classList.remove('wait'); route(to, true); setTimeout(() => filled || fill(!to), to ? 0 : 1500);
+  const ahead = () => setTimeout(() => { line.push(...PROJECTS.flatMap(p => shots(p, 1)), ...PROJECTS.flatMap(p => shots(p))); fetchAhead(); }, 5000);
   if (!thrifty && !phone()) document.readyState === 'complete' ? ahead() : addEventListener('load', ahead); };
 /* the opening waits until everything in it is ready to draw, so nothing pops in halfway */
 const grains = ['folder', 'desk'].map(n => { const i = new Image(); i.src = `img/grain-${n}.png`; return i; });

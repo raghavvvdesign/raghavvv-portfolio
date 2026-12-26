@@ -16,8 +16,8 @@ h1,h2,h3,.lg{font-family:'League Gothic',Impact,sans-serif;font-weight:400;text-
 .fly{position:absolute;left:0;top:0;will-change:transform;z-index:4;overflow:hidden;border-radius:var(--r)}.fly img{position:absolute;object-fit:cover}
 .serif{text-wrap:balance;font-family:'Instrument Serif',Georgia,serif;font-style:italic;line-height:1.12}
 
-#desk{position:fixed;inset:0;background:radial-gradient(120% 90% at 50% 40%,#3a3a3a,#1d1d1d 75%)}
-#desk::after{content:'';position:absolute;inset:0;background:url(img/grain-desk.png)}
+#desk,.veil{position:fixed;inset:0;background:radial-gradient(120% 90% at 50% 40%,#3a3a3a,#1d1d1d 75%)}
+#desk::after,.veil::after{content:'';position:absolute;inset:0;background:url(img/grain-desk.png)}
 
 /* tab strip */
 #strip{position:fixed;z-index:30;top:0;left:0;right:0;height:var(--strip);padding:0 var(--pad);display:flex;align-items:flex-end;justify-content:space-between;color:#fff;transition:transform .7s cubic-bezier(.2,.8,.2,1)}
@@ -43,6 +43,9 @@ nav{display:flex;gap:6px;height:100%;align-items:flex-end}
 
 /* project tiles */
 #tiles{position:fixed;inset:0;z-index:12;pointer-events:none}
+/* a hair short of solid, so what is behind it still gets drawn */
+.veil{z-index:90;opacity:.996}
+.print{position:absolute;will-change:transform}
 #prints{position:absolute;left:0;top:0}
 .tile{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;contain:layout size;pointer-events:auto;border-radius:var(--r)}
 .at-cover .tile{pointer-events:none}
@@ -70,7 +73,7 @@ nav{display:flex;gap:6px;height:100%;align-items:flex-end}
 .ttl .serif{font-size:calc(var(--fw)*.041);margin-top:.35em}
 #open{position:absolute;left:50%;translate:-50% 0;bottom:-70px;white-space:nowrap;background:#fff;color:#000;border-radius:99px;padding:13px 22px;font-weight:500;transition:background .25s}
 #f-front:hover #open,#open:hover{background:var(--pink)}
-#polaroid{position:fixed;z-index:14;left:50%;top:50%;width:calc(var(--fw)*.31);margin:calc(var(--fh)*-.62) 0 0 calc(var(--fw)*-.72);background:#efece4;padding:calc(var(--fw)*.018);box-shadow:0 24px 40px rgba(0,0,0,.4);pointer-events:none}
+#polaroid{will-change:transform;position:fixed;z-index:14;left:50%;top:50%;width:calc(var(--fw)*.31);margin:calc(var(--fh)*-.62) 0 0 calc(var(--fw)*-.72);background:#efece4;padding:calc(var(--fw)*.018);box-shadow:0 24px 40px rgba(0,0,0,.4);pointer-events:none}
 #polaroid img{width:100%;aspect-ratio:.84;object-fit:cover;object-position:50% 25%}
 #polaroid p{display:flex;justify-content:space-between;gap:6px;font-size:calc(var(--fw)*.0145);color:#222;padding-top:calc(var(--fw)*.016)}
 #polaroid svg{position:absolute;z-index:2;width:13%;left:44%;top:-9%}
