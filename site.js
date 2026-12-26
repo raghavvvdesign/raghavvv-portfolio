@@ -9,6 +9,7 @@ const src = n => `img/${n}.webp`, small = n => `img/${n}-s.webp`;
 const BIG = '(max-width:760px) 100vw, 67vw', OUT = '(max-width:760px) 90vw, 45vw'; /* OUT: a cover picture whose parts reach past its frame */
 const set = (n, sizes = BIG) => { const [s, l] = IMG[n]; return `src="${small(n)}" srcset="${small(n)} ${s}w${l > s ? `, ${src(n)} ${l}w` : ''}" sizes="${sizes}" data-n="${n}"`; };
 const pic = (n, alt = '', sizes, lazy = '') => `<img ${set(n, sizes)} alt="${alt}" ${lazy} draggable="false" decoding="async">`;
+const later = (attrs, extra) => `<img ${attrs.replace(/(srcset|src|sizes)=/g, 'data-w-$1=')} ${extra} draggable="false" decoding="async">`;
 /* pictures are cropped to fill their box, so ask for the size they are really drawn at */
 const need = (n, w, h) => Math.ceil(Math.max(w, h * IMG[n][2]));
 const sharp = new ResizeObserver(es => es.forEach(({ target: i, contentRect: c }) => {
@@ -16,7 +17,20 @@ const sharp = new ResizeObserver(es => es.forEach(({ target: i, contentRect: c }
   const n = need(i.dataset.n, c.width, c.height); if (n > (i.need || 0) * 1.1) { i.need = n; i.sizes = n + 'px'; } }));
 document.addEventListener('load', e => e.target.dataset?.n && sharp.observe(e.target), true);
 if (calm) gsap.globalTimeline.timeScale(50);
+const state = { page: 'cover', busy: false, project: null };
 let keys = false; const byId = Object.fromEntries(PROJECTS.map(p => [p.id, p]));
+
+/* ------------------------------------------------ smooth pictures
+   A picture in a box that changes size is laid out once, uncropped, at the largest size it will need, and then only
+   scaled. Same crop as object-fit:cover, without repainting a big photo on every frame. */
+const lay = (i, w, h) => { i.ar = i.dataset.n ? IMG[i.dataset.n][2] : i.ar0 || i.naturalWidth / i.naturalHeight || w / h; const n = Math.max(w, h * i.ar);
+  if (!(i.bw >= n * .98 && i.bw <= n * 2.5)) { i.bw = n; i.style.width = n + 'px'; i.style.height = n / i.ar + 'px'; } };
+const scale = (i, w, h) => i.style.transform = `translate(-50%,-50%) scale(${Math.max(w, h * i.ar) / i.bw})`;
+/* a loose picture box travels from rect a to rect b */
+function grow(f, a, b, o) {
+  const ims = $$('img', f), r = { ...a }, put = () => { f.style.width = r.width + 'px'; f.style.height = r.height + 'px'; f.style.transform = `translate(${r.left}px,${r.top}px)`; ims.forEach(i => scale(i, r.width, r.height)); };
+  ims.forEach(i => { lay(i, a.width, a.height); lay(i, b.width, b.height); }); put(); return gsap.to(r, { ...b, ...o, onUpdate: put });
+}
 
 /* ------------------------------------------------ static sheets */
 const count = g => PROJECTS.filter(p => g === 'All' || p.group === g).length;
@@ -81,13 +95,28 @@ abUi();
 /* in the folder the prints are small, so they use copies made for that size (img/cover, make_cover_thumbs.py) */
 const cover = n => `<img class="thumbpic" src="img/cover/${n}-360.webp" srcset="${[240, 360, 540, 800].map(w => `img/cover/${n}-${w}.webp ${w}w`).join(', ')}" sizes="(max-width:760px) 26vw, 18vw" alt="" draggable="false">`;
 const layer = $('#tiles'), tiles = PROJECTS.map(p => {
-  const n = el('button', 'tile', pic(p.tile, '', '(max-width:760px) 100vw, 50vw') + cover(p.tile) + `<span class="chip" style="background:${p.bg};color:${p.ink}"><b>${p.name}</b><span>${p.facts.Client || p.facts.About}</span></span>`);
+  const n = el('button', 'tile', later(set(p.tile), 'alt=""') + cover(p.tile) + `<span class="chip" style="background:${p.bg};color:${p.ink}"><b>${p.name}</b><span>${p.facts.Client || p.facts.About}</span></span>`);
   n.setAttribute('aria-label', `Open ${p.name}`); layer.append(n);
   const t = { p, n, x: 0, y: 0, w: 100, h: 100, r: 0, s: 1, on: true }; n.onclick = () => hash(p.id); n.onpointerenter = n.onfocus = () => ready(p); return t; });
-const draw = t => { t.n.style.width = t.w + 'px'; t.n.style.height = t.h + 'px'; t.n.style.transform = `translate(${t.x}px,${t.y}px) rotate(${t.r}deg) scale(${t.s})`; };
+const draw = t => { if (t.dw !== t.w) t.n.style.width = (t.dw = t.w) + 'px'; if (t.dh !== t.h) t.n.style.height = (t.dh = t.h) + 'px'; if (t.fast) t.ims.forEach(i => scale(i, t.w, t.h)); t.n.style.transform = `translate(${t.x}px,${t.y}px) rotate(${t.r}deg) scale(${t.s})`; };
 let filter = 'All', hot = null;
-/* while the cover is up, fetch the grid pictures at full sharpness */
-addEventListener('load', () => setTimeout(() => { const g = gridRects(); tiles.forEach(t => { const i = $('img', t.n), b = g[t.p.id]; if (b) i.sizes = need(t.p.tile, b.w * 1.25, b.h * 1.25) + 'px'; }); }, 200));
+/* get a tile ready to move from its size now to its next size */
+function glide(t, to) {
+  t.cool?.kill(); const sized = to.w && (Math.abs(to.w - t.w) > .5 || Math.abs(to.h - t.h) > .5);
+  if (!sized && !t.fast) return t.n.classList.add('mv');
+  t.fast = true; t.ims = $$('img', t.n); const w = to.w || t.w, h = to.h || t.h;
+  t.ims.forEach(i => { lay(i, t.w, t.h); lay(i, w, h); }); t.n.classList.add('fast'); draw(t);
+}
+const rest = t => { t.n.classList.remove('mv', 'fast'); if (!t.fast) return; t.fast = false; t.ims.forEach(i => { i.style.width = i.style.height = i.style.transform = ''; i.bw = 0; }); };
+const cool = t => { t.cool?.kill(); t.cool = gsap.delayedCall(.3, rest, [t]); };
+/* the full-size grid pictures load once the opening has played, and are decoded before they show */
+let filled = false;
+function fill() {
+  if (filled) return; filled = true; const g = gridRects(), todo = tiles.slice();
+  const one = () => { const t = todo.shift(); if (!t) return; const i = $('img', t.n), b = g[t.p.id]; if (b) i.setAttribute('data-w-sizes', need(t.p.tile, b.w * 1.25, b.h * 1.25) + 'px');
+    return wake(t.n).then(() => { t.n.classList.add('got'); return one(); }); };
+  return Promise.all([one(), one(), one()]);
+}
 
 function gridRects() {
   const top = css('--strip'), pad = css('--pad'), gap = css('--gap'), bar = phone() ? 46 : 42;
@@ -105,7 +134,7 @@ function folderRects(lift = 0) {
   return tiles.map((t, i) => { const k = i / (tiles.length - 1), up = [.17, .27, .2, .32, .22, .3, .18, .26, .2][i];
     return { x: x0 + fw * (phone() ? .2 + k * .54 : .12 + k * .4), y: y0 - fh * (up + lift) + Math.abs(k - .5) * fh * .06, w, h, r: (k - .45) * 15 + (i % 2 ? 2 : -2), s: 1 }; });
 }
-const move = (t, to, o = {}) => gsap.to(t, { ...to, duration: .75, ease: 'expo.out', overwrite: true, onUpdate: draw, onUpdateParams: [t], ...o });
+const move = (t, to, o = {}) => { glide(t, to); return gsap.to(t, { ...to, duration: .75, ease: 'expo.out', overwrite: true, onUpdate: draw, onUpdateParams: [t], ...o, onComplete: () => { o.onComplete?.(); cool(t); } }); };
 function settle(o = {}) {
   const g = gridRects();
   tiles.forEach((t, i) => { const r = g[t.p.id]; const back = r && !t.on; t.on = !!r; t.n.style.visibility = '';
@@ -120,7 +149,7 @@ function heat(id) {
   if (hot === id || touch) return; clearInterval(peek); $$('.pk.on').forEach(i => i.classList.remove('on'));
   hot = id; tiles.forEach(t => t.n.classList.toggle('hot', t.p.id === id)); settle({ duration: .9 });
   const t = tiles.find(t => t.p.id === id); if (!t || calm) return;
-  if (!t.pk) t.pk = t.p.peek.map(n => { $('.chip', t.n).insertAdjacentHTML('beforebegin', pic(n, '', need(n, t.n.offsetWidth * 1.3, t.n.offsetHeight * 1.3) + 'px')); const i = $('.chip', t.n).previousElementSibling; i.className = 'pk'; return i; });
+  if (!t.pk) t.pk = t.p.peek.map(n => { $('.chip', t.n).insertAdjacentHTML('beforebegin', pic(n, '', need(n, t.n.offsetWidth * 1.3, t.n.offsetHeight * 1.3) + 'px')); const i = $('.chip', t.n).previousElementSibling; i.className = 'pk'; return i; }), t.fast && glide(t, gridRects()[id]);
   let k = 0; peek = setInterval(() => { const c = k++ % (t.pk.length + 1); t.pk.forEach((i, j) => i.classList.toggle('on', j === c && i.complete)); }, 750);
 }
 tiles.forEach(t => { t.n.addEventListener('mouseenter', () => state.page === 'work' && !state.busy && heat(t.p.id)); });
@@ -129,9 +158,8 @@ document.addEventListener('mouseleave', () => heat(null));
 $$('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; hot = null; $$('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === b)); settle({ duration: .9, each: .02 }); });
 
 /* ------------------------------------------------ cover */
-const state = { page: 'cover', busy: false, project: null };
 function size() {
-  const W = innerWidth, H = innerHeight, fw = phone() ? Math.min(W * .84, H * .62) : Math.min(W * .56, H * (W <= 1100 ? .85 : 1.05), 1000);
+  const W = innerWidth, H = innerHeight, fw = phone() ? Math.min(W * .84, H * .62) : Math.min(W * .56, H * (W <= 1100 ? .85 : 1.05), (H / 2 - 86) / .3712, 1000); /* leaves room for the button below */
   document.documentElement.style.setProperty('--fw', fw + 'px'); document.documentElement.style.setProperty('--fh', fw * (phone() ? .92 : .58) + 'px');
 }
 const pol = $('#polaroid'), front = $('.front'), fF = $('#f-front'), fB = $('#f-back'), work = $('#work');
@@ -142,11 +170,11 @@ function toCover(first) {
   [fF, fB, pol].forEach(n => n.hidden = false); $('#open').tabIndex = 0;
   const R = folderRects(), tl = gsap.timeline();
   if (first) {
-    tiles.forEach((t, i) => { Object.assign(t, R[i], { y: R[i].y + css('--fh') * .6 }); draw(t); });
-    gsap.set(work, { yPercent: 101 }); gsap.set(pol, { rotation: -5 });
-    tl.from([fB, fF], { y: innerHeight * .9, duration: 1.1, ease: 'expo.out' }, 0)
+    tiles.forEach((t, i) => { Object.assign(t, R[i], { y: R[i].y + css('--fh') * .6 }); draw(t); t.n.classList.add('mv'); });
+    gsap.set(work, { yPercent: 101 }); gsap.set(pol, { rotation: -5 }); layer.style.visibility = 'hidden'; /* the prints wait inside until the folder has landed */
+    tl.set(layer, { visibility: '' }, .72).from([fB, fF], { y: innerHeight * .9, duration: 1.1, ease: 'expo.out' }, 0)
       .from(pol, { y: -innerHeight, rotation: 14, duration: .9, ease: 'expo.out' }, .35);
-    tiles.forEach((t, i) => tl.to(t, { y: R[i].y, duration: .9, ease: 'back.out(1.5)', onUpdate: draw, onUpdateParams: [t] }, .75 + i * .045));
+    tiles.forEach((t, i) => tl.to(t, { y: R[i].y, duration: .9, ease: 'back.out(1.5)', onUpdate: draw, onUpdateParams: [t], onComplete: cool, onCompleteParams: [t] }, .75 + i * .045));
   } else {
     gsap.set(front, { rotationX: 0 }); gsap.set(pol, { rotation: -5 });
     tl.to(work, { yPercent: 101, duration: .8, ease: 'expo.inOut' }, 0)
@@ -158,9 +186,9 @@ function toCover(first) {
 function openFolder(quick) {
   state.page = 'work'; const done = () => { [fF, fB, pol].forEach(n => n.hidden = true); gsap.set([fF, fB, pol], { y: 0 }); state.busy = false; };
   gsap.killTweensOf([fF, fB, pol, work, front]); $('#open').tabIndex = -1;
-  if (quick) { document.body.classList.remove('at-cover'); gsap.set(work, { yPercent: 0 }); const g = gridRects(); tiles.forEach(t => { Object.assign(t, g[t.p.id]); draw(t); t.n.tabIndex = 0; }); return done(); }
-  state.busy = true;
-  tiles.forEach((t, i) => { const up = folderRects(.28)[i]; gsap.to(t, { y: up.y, duration: .4, delay: i * .015, ease: 'power3.out', overwrite: true, onUpdate: draw, onUpdateParams: [t] }); });
+  if (quick) { document.body.classList.remove('at-cover'); gsap.set(work, { yPercent: 0 }); const g = gridRects(); tiles.forEach(t => { gsap.killTweensOf(t); rest(t); Object.assign(t, g[t.p.id]); draw(t); t.n.tabIndex = 0; }); return done(); }
+  state.busy = true; fill();
+  tiles.forEach((t, i) => { const up = folderRects(.28)[i]; t.cool?.kill(); t.n.classList.add('mv'); gsap.to(t, { y: up.y, duration: .4, delay: i * .015, ease: 'power3.out', overwrite: true, onUpdate: draw, onUpdateParams: [t] }); });
   gsap.timeline({ onComplete: done })
     .to(front, { rotationX: -72, duration: .55, ease: 'power3.in' }, .05)
     .to(pol, { y: innerHeight, rotation: -24, duration: .7, ease: 'power3.in' }, .1)
@@ -203,7 +231,6 @@ const svg = async n => svgCache[n] ??= await (await fetch(`img/${n}.svg`)).text(
 
 /* loading, always at full quality: a project loads screen by screen, then the next project gets ready.
    later() writes a picture that waits, wake() loads every picture on one screen */
-const later = (attrs, extra) => `<img ${attrs.replace(/(srcset|src|sizes)=/g, 'data-w-$1=')} ${extra} draggable="false" decoding="async">`;
 const wake = b => Promise.all([...$$('img[data-w-src]', b).map(i => {
   for (const k of ['sizes', 'srcset', 'src']) { const v = i.getAttribute('data-w-' + k); i.removeAttribute('data-w-' + k); if (v) i[k] = v; }
   return i.decode().catch(() => {}).then(() => { i.style.background = ''; });
@@ -213,7 +240,7 @@ const room = (c, single) => { const s = phone(), a = s ? c.m : c.d; return a && 
 const single = b => b.cells.filter(c => c.d).length === 1;
 /* fetch pictures of projects nobody has opened yet, most likely first. Steps aside when a project is pointed at or opened */
 const kept = new Map(), thrifty = navigator.connection?.saveData; let line = [], going = [], hold = false;
-const fetchAhead = () => { while (!hold && going.length < 4 && line.length) { const job = line.shift(), [k, start] = job; if (kept.has(k)) continue;
+const fetchAhead = () => { if (state.busy) return setTimeout(fetchAhead, 400); while (!hold && going.length < 4 && line.length) { const job = line.shift(), [k, start] = job; if (kept.has(k)) continue;
   const i = new Image(); i.fetchPriority = 'low'; kept.set(k, i); start(i); going.push(job); i.decode().catch(() => {}).then(() => { if (going.includes(job)) { going = going.filter(g => g !== job); fetchAhead(); } }); } };
 const makeWay = keep => { const off = going.filter(([k]) => !keep.includes(k)); going = going.filter(g => !off.includes(g));
   off.forEach(([k]) => { const i = kept.get(k); kept.delete(k); i.removeAttribute('srcset'); i.removeAttribute('src'); }); line.push(...off); };
@@ -301,30 +328,30 @@ function openProject(id) {
     $$('.board', ghost).forEach(b => { if (!b.classList.contains('on')) b.remove(); }); gsap.to(ghost, { y: -innerHeight * .3, duration: .95, ease: 'expo.inOut', onComplete: () => ghost.remove() });
     r = { top: innerHeight, right: innerWidth, bottom: innerHeight, left: 0 };
   } else if (!r) r = state.page === 'work' && t.on ? t.n.getBoundingClientRect() : { top: innerHeight, right: innerWidth, bottom: innerHeight, left: 0 };
-  state.project = id; clearInterval(peek); P.hidden = false; build(p); lock = true;
+  state.project = id; clearInterval(peek); P.hidden = false; P.classList.add('mv'); build(p); lock = true;
   document.title = `${p.name}, Raghav Goyal`;
   gsap.killTweensOf(P); const m = $('.hero img', P);
   if (!swap && t.on && state.page === 'work') fly(p, r, frame().getBoundingClientRect(), .95);
   else gsap.fromTo(m, { scale: 1.35 }, { scale: 1, duration: p.out ? .95 : 1.5, ease: 'expo.out', delay: .25 });
   if (p.out) gsap.fromTo($('.hero .over', P), { clipPath: 'inset(0% 8.46% 0% 4.17%)', opacity: 0 }, { clipPath: 'inset(0% 0% 0% 0%)', opacity: 1, duration: .9, delay: 1.15, ease: 'expo.out' }); /* they slide out past the frame */
   gsap.fromTo($('.b0 .facts', P), { opacity: 0 }, { opacity: 1, duration: .5, delay: .7 });
-  gsap.fromTo(P, { clipPath: clip(r) }, { clipPath: `inset(0px 0px 0px 0px round 0px)`, duration: .95, ease: 'expo.inOut', onComplete: () => { gsap.set(P, { clearProps: 'clipPath' }); lock = false; if (keys) $('.x', P)?.focus({ preventScroll: true }); } });
+  gsap.fromTo(P, { clipPath: clip(r) }, { clipPath: `inset(0px 0px 0px 0px round 0px)`, duration: .95, ease: 'expo.inOut', onComplete: () => { gsap.set(P, { clearProps: 'clipPath' }); P.classList.remove('mv'); lock = false; if (keys) $('.x', P)?.focus({ preventScroll: true }); } });
   gsap.fromTo($$('.b0 h2 i', P), { yPercent: 108 }, { yPercent: 0, duration: .9, stagger: .03, delay: .45, ease: 'expo.out' });
 }
 /* the tile picture travels to its place in the project, and back */
 function fly(p, a, b, d, back) {
-  const h = $('.hero', P), f = el('div', 'fly', pic(p.hero) + (p.tile === p.hero ? '' : pic(p.tile))), [i1, i2] = $$('img', f); P.append(f); h.style.visibility = 'hidden';
+  const h = $('.hero', P), f = el('div', 'fly', pic(p.hero) + (p.tile === p.hero ? '' : pic(p.tile))), i2 = $$('img', f)[1]; P.append(f); h.style.visibility = 'hidden';
   const box = r => ({ left: r.left, top: r.top, width: r.width ?? r.right - r.left, height: r.height ?? r.bottom - r.top });
-  gsap.fromTo(f, box(a), { ...box(b), duration: d, ease: 'expo.inOut', onComplete: () => { if (!back) { h.style.visibility = ''; f.remove(); } } });
+  grow(f, box(a), box(b), { duration: d, ease: 'expo.inOut', onComplete: () => { if (!back) { h.style.visibility = ''; f.remove(); } } });
   if (i2) gsap.fromTo(i2, { opacity: back ? 0 : 1 }, { opacity: back ? 1 : 0, duration: d * .3, delay: d * .4 });
 }
 function closeProject() {
   if (P.hidden) return; const id = state.project; state.project = null; hot = null; document.title = 'Raghav Goyal, brand identity and packaging';
   tiles.forEach(t => t.n.classList.remove('hot')); settle({ duration: .01 }); lock = true; const g = gridRects()[id], home = state.page === 'work' && g;
   const r = home ? { left: g.x, top: g.y, right: g.x + g.w, bottom: g.y + g.h } : { top: innerHeight, right: innerWidth, bottom: innerHeight, left: 0 };
-  if (home && !at) fly(byId[id], frame().getBoundingClientRect(), r, .75, true); else if (home) { const c = el('div', 'fly', pic(byId[id].tile)); P.append(c); gsap.set(c, { left: r.left, top: r.top, width: g.w, height: g.h }); gsap.fromTo(c, { opacity: 0 }, { opacity: 1, duration: .3, delay: .2 }); }
-  gsap.killTweensOf(P); gsap.fromTo(P, { clipPath: `inset(0px 0px 0px 0px round 0px)` }, { clipPath: clip(r), duration: .75, ease: 'expo.inOut', onComplete: () => {
-    const end = () => { P.hidden = true; P.innerHTML = ''; gsap.set(P, { clearProps: 'clipPath,opacity' }); lock = false; };
+  if (home && !at) fly(byId[id], frame().getBoundingClientRect(), r, .75, true); else if (home) { const c = el('div', 'fly', pic(byId[id].tile)); P.append(c); const q = { left: r.left, top: r.top, width: g.w, height: g.h }; grow(c, q, q, { duration: .01 }); gsap.fromTo(c, { opacity: 0 }, { opacity: 1, duration: .3, delay: .2 }); }
+  P.classList.add('mv'); gsap.killTweensOf(P); gsap.fromTo(P, { clipPath: `inset(0px 0px 0px 0px round 0px)` }, { clipPath: clip(r), duration: .75, ease: 'expo.inOut', onComplete: () => {
+    const end = () => { P.hidden = true; P.classList.remove('mv'); P.innerHTML = ''; gsap.set(P, { clearProps: 'clipPath,opacity' }); lock = false; };
     home ? gsap.to(P, { opacity: 0, duration: .18, onComplete: end }) : end(); keys && tiles.find(t => t.p.id === id).n.focus({ preventScroll: true }); } });
 }
 
@@ -333,8 +360,8 @@ const Z = $('#zoom'); let zb;
 function zoom(b) {
   const r = ($('.frame', b) || b).getBoundingClientRect(), im = new Image(), t = $('img', b); im.src = src(b.dataset.zoom); im.alt = t.alt; zb = b;
   const ar = $('.over', b) ? 5151 / 5625 : t.naturalWidth / t.naturalHeight || 1, m = phone() ? 10 : 56, w = Math.min(innerWidth - m * 2, (innerHeight - 120) * ar), h = w / ar;
-  $('img', Z)?.remove(); Z.append(im); Z.hidden = false; gsap.killTweensOf(Z); gsap.fromTo(Z, { opacity: 0 }, { opacity: 1, duration: .25 });
-  gsap.fromTo(im, { left: r.left, top: r.top, width: r.width, height: r.height, borderRadius: 16 }, { left: (innerWidth - w) / 2, top: (innerHeight - h) / 2, width: w, height: h, borderRadius: 8, duration: .7, ease: 'expo.out' }); $('button', Z).focus();
+  $('.fly', Z)?.remove(); const f = el('div', 'fly'); f.append(im); Z.append(f); Z.hidden = false; gsap.killTweensOf(Z); gsap.fromTo(Z, { opacity: 0 }, { opacity: 1, duration: .25 });
+  im.ar0 = ar; grow(f, { left: r.left, top: r.top, width: r.width, height: r.height }, { left: (innerWidth - w) / 2, top: (innerHeight - h) / 2, width: w, height: h }, { duration: .7, ease: 'expo.out' }); $('button', Z).focus();
 }
 const unzoom = () => { if (Z.hidden) return; gsap.to(Z, { opacity: 0, duration: .22, onComplete: () => { Z.hidden = true; } }); keys && zb?.focus({ preventScroll: true }); };
 Z.onclick = unzoom;
@@ -362,7 +389,9 @@ addEventListener('keydown', e => {
 
 /* ------------------------------------------------ routes */
 let now = null;
-function hash(h) { if (h === now) return; route(h); try { location.hash = h; } catch (e) {} }
+/* the address always stays the plain link, so a copied link opens on the cover. Back and Forward use history entries */
+const plain = (how, h) => { try { history[how]({ h }, '', location.pathname + location.search); } catch (e) {} };
+function hash(h) { if (h === now) return; route(h); plain('pushState', h); }
 function route(h, first) {
   now = h; const id = byId[h] ? h : '', page = id ? 'work' : h; unzoom();
   const base = ['work', 'about', 'services', 'contact'].includes(page) ? page : '';
@@ -377,12 +406,15 @@ function route(h, first) {
 }
 const mark = p => $$('.tab').forEach(t => t.dataset.go === p ? t.setAttribute('aria-current', 'page') : t.removeAttribute('aria-current'));
 $$('[data-go]').forEach(b => b.onclick = () => hash(b.dataset.go));
-addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== now) route(h); });
+addEventListener('popstate', e => { const typed = location.hash.slice(1), h = typed || e.state?.h || ''; if (typed) plain('replaceState', h); if (h !== now) route(h); });
 let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { size(); fit(); if (state.page === 'cover') folderRects().forEach((r, i) => move(tiles[i], r, { duration: .3 })); else settle({ duration: .3 }); }, 80); });
 
 size();
-const start = () => { size(); route(location.hash.slice(1), true); if (state.page !== 'cover') draw && tiles.forEach(draw);
-  const rest = () => setTimeout(() => { line.push(...PROJECTS.flatMap(p => shots(p, 1)), ...PROJECTS.flatMap(p => shots(p))); fetchAhead(); }, 800);
-  if (!thrifty && !phone()) document.readyState === 'complete' ? rest() : addEventListener('load', rest); };
-Promise.race([document.fonts.load('40px "League Gothic"').then(() => Promise.all(tiles.map(t => $('.thumbpic', t.n).decode().catch(() => {})))), new Promise(r => setTimeout(r, 2500))]).then(start);
+const start = () => { const to = byId[location.hash.slice(1)] ? location.hash.slice(1) : ''; plain('replaceState', to); /* only links to one project skip the cover */
+  size(); document.body.classList.remove('wait'); route(to, true); setTimeout(fill, to ? 0 : 2200);
+  const ahead = () => setTimeout(() => { line.push(...PROJECTS.flatMap(p => shots(p, 1)), ...PROJECTS.flatMap(p => shots(p))); fetchAhead(); }, 3500);
+  if (!thrifty && !phone()) document.readyState === 'complete' ? ahead() : addEventListener('load', ahead); };
+/* the opening waits until everything in it is ready to draw, so nothing pops in halfway */
+const grains = ['folder', 'desk'].map(n => { const i = new Image(); i.src = `img/grain-${n}.png`; return i; });
+Promise.race([Promise.all([...['40px "League Gothic"', 'italic 20px "Instrument Serif"', '14px "PT Mono"', '16px "Inter Tight"', '500 16px "Inter Tight"'].map(f => document.fonts.load(f)), ...[...tiles.map(t => $('.thumbpic', t.n)), $('#polaroid img'), ...grains].map(i => i.decode().catch(() => {}))]), new Promise(r => setTimeout(r, 4000))]).then(start);
 })();
