@@ -1,23 +1,13 @@
 # Raghav Goyal | Portfolio
 
-My portfolio, rebuilt from my Framer site as a plain static site so it runs free on GitHub Pages with no watermark.
+Live at https://raghavvvdesign.github.io/raghavvv-portfolio/
 
-## Change content
-Everything (text, projects, images, links) lives in `assets/js/data.js`.
-- Edit a project's text or swap an image link, then push.
-- Home layout is the `grid` list in `SITE`: `pair` (two side by side), `wide` (full width), plus the `about`, `index` and `experience` blocks.
-- Adding a new project: add it to `PROJECTS`, then copy any folder in `projects/` to `projects/<new-slug>/` and change `data-slug` in its `index.html`.
+A plain static site: no build step, runs free on GitHub Pages.
 
-## What's moving
-- Smooth scroll: Lenis
-- Scroll animations: GSAP + ScrollTrigger (both in `assets/vendor`, no CDN)
-- Loader with counter (first visit per session), pink page wipe between pages
-- Hero shrinks into a rounded card while the headline scatters
-- Tiles reveal from a clipped inset, images parallax and skew with scroll speed
-- Word-by-word scrub reveal on the about, bio and case study text
-- Services marquee that speeds up and flips with your scroll
-- Pinned horizontal "All work" strip (stacks vertically on phones)
-- Custom cursor, "View" bubble on projects, magnetic buttons
-- Respects reduced motion settings
+- `data.js`: every project, its words, pictures and grid layout
+- `index.html`: cover and Contact page
+- `site.js`, `site.css`: how it moves and looks
+- `img/`, `fonts/`, `vendor/`: pictures, fonts and the animation library (GSAP)
+- `projects/`: small redirects so links to the old site still work
 
-Images are served from Framer's CDN (framerusercontent.com).
+The previous version of this site is kept on the `old-site` branch.
