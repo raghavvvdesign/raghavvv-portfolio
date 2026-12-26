@@ -31,7 +31,7 @@ $('#about').innerHTML = `
     <p class="serif">A strategic brand designer building identities that people remember, pick up and come back to.</p>
     <p>Independent, based in India, working with founder-led brands in Italy, France, the US and Thailand for the last three years.</p>
     <p>Strategy first, then the whole system: logo, type, colour, illustration, packaging and guidelines.</p></div>
-  <div class="pic" data-c="1"><img src="img/portrait-s.webp" srcset="img/portrait-s.webp 800w, img/portrait.webp 1500w" sizes="(max-width:760px) 90vw, 40vw" alt="Raghav Goyal"><span class="mono">Strategic brand designer</span></div></div>
+  <div class="pic" data-c="1"><img data-later="img/portrait-s.webp 800w, img/portrait.webp 1500w" data-sizes="(max-width:760px) 90vw, 40vw" alt="Raghav Goyal"><span class="mono">Strategic brand designer</span></div></div>
 <div class="ab ab2"><div class="me2" data-c="0">
     <section><h3 class="mono">Toolkit</h3><ul class="kit">${TOOLKIT.map(([a, b]) => `<li><i aria-hidden="true">${a}</i>${b}</li>`).join('')}</ul></section>
     <section><h3 class="mono">At a glance</h3><ul class="gl">${GLANCE.map(([a, b]) => `<li><b>${a}</b>${b}</li>`).join('')}</ul></section>
@@ -114,7 +114,7 @@ gsap.ticker.add(paint);
 
 /* pictures for the canvas, decoded and resized away from the main thread */
 async function art(url, w, ar) {
-  try { const b = await (await fetch(url)).blob(); try { return await createImageBitmap(b, w ? { resizeWidth: w, resizeHeight: Math.round(w / ar), resizeQuality: 'high' } : {}); } catch (e) { return await createImageBitmap(b); } }
+  try { const b = await (await (window.early?.[url] || fetch(url))).clone().blob(); try { return await createImageBitmap(b, w ? { resizeWidth: w, resizeHeight: Math.round(w / ar), resizeQuality: 'high' } : {}); } catch (e) { return await createImageBitmap(b); } }
   catch (e) { const i = new Image(); i.src = url; await i.decode(); return i; }
 }
 const photo = (n, w) => { const [s, l, ar] = IMG[n], px = Math.min(Math.ceil(w * dpr), Math.max(s, l)); return art(px > s && l > s ? src(n) : small(n), px, ar); };
@@ -129,25 +129,35 @@ function fitCanvas() {
 }
 /* small prints for the folder */
 const thumbs = () => { const { w, h } = folderRects()[0]; return Promise.all(tiles.map(async t => { const ar = IMG[t.p.tile][2], px = Math.max(w, h * ar) * dpr * 2;
-  if (t.tpx >= px * .98) return; t.tpx = px; t.thumb = await art(`img/cover/${t.p.tile}-${THUMBS.find(s => s >= px) || 800}.webp`); dirty = true; }).map(p => p.catch(() => {}))).then(cards); };
-/* shrinking and turning softens a photo a touch, this gives the detail back */
-function crispen(b, k) {
-  const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true }), W = c.width = b.width, H = c.height = b.height; x.drawImage(b, 0, 0);
-  const d = x.getImageData(0, 0, W, H), o = d.data, s = new Uint8ClampedArray(o), r = W * 4;
-  for (let y = 1; y < H - 1; y++) for (let i = y * r + 4, z = i + r - 8; i < z; i += 4) { if (s[i + 3] + s[i - 1] + s[i + 7] + s[i + 3 - r] + s[i + 3 + r] < 1275) continue; for (let j = i; j < i + 3; j++) o[j] = s[j] * (1 + 4 * k) - k * (s[j - 4] + s[j + 4] + s[j - r] + s[j + r]); }
-  x.putImageData(d, 0, 0); return c;
+  if (!(t.tpx >= px * .98)) { t.tpx = px; t.thumb = await art(`img/cover/${t.p.tile}-${THUMBS.find(s => s >= px) || 800}.webp`); dirty = true; } await card(t); }).map(p => p.catch(() => {}))); };
+/* each print with its frame and shadow, turned to its angle at three times the size and shrunk once, which keeps it crisp.
+   Runs in a background worker, so it can't hold up the entrance. Has to stand on its own: the worker gets a copy of just this function */
+async function bake(b, w, h, r, dpr, canvas) {
+  const S = 3, a = r * Math.PI / 180, W = Math.ceil((w * Math.cos(a) + h * Math.abs(Math.sin(a)) + 64) * dpr), H = Math.ceil((h * Math.cos(a) + w * Math.abs(Math.sin(a)) + 72) * dpr), c = canvas(W * S, H * S), x = c.getContext('2d', { willReadFrequently: true });
+  const box = (i, q) => { x.beginPath(); x.roundRect ? x.roundRect(i - w / 2, i - h / 2, w - i * 2, h - i * 2, q) : x.rect(i - w / 2, i - h / 2, w - i * 2, h - i * 2); };
+  x.imageSmoothingQuality = 'high'; x.translate(c.width / 2, c.height / 2); x.scale(dpr * S, dpr * S); x.rotate(a);
+  x.save(); x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = 18 * dpr * S; x.shadowOffsetX = 6 * Math.sin(-a) * dpr * S; x.shadowOffsetY = 6 * Math.cos(a) * dpr * S; x.fillStyle = '#f4f1ea'; box(0, 4); x.fill(); x.restore();
+  const k = Math.max(w / b.width, h / b.height), sw = w / k, sh = h / k; box(7, 0); x.clip(); x.drawImage(b, (b.width - sw) / 2, (b.height - sh) / 2, sw, sh, -w / 2, -h / 2, w, h);
+  /* shrinking and turning softens a photo a touch, this gives the detail back */
+  const z = canvas(W, H), y = z.getContext('2d', { willReadFrequently: true }), g = .1, R = W * 4; y.drawImage(await createImageBitmap(c, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' }), 0, 0);
+  const d = y.getImageData(0, 0, W, H), o = d.data, s = new Uint8ClampedArray(o);
+  for (let v = 1; v < H - 1; v++) for (let i = v * R + 4, e = i + R - 8; i < e; i += 4) { if (s[i + 3] + s[i - 1] + s[i + 7] + s[i + 3 - R] + s[i + 3 + R] < 1275) continue; for (let j = i; j < i + 3; j++) o[j] = s[j] * (1 + 4 * g) - g * (s[j - 4] + s[j + 4] + s[j - R] + s[j + R]); }
+  y.putImageData(d, 0, 0); return createImageBitmap(z);
 }
-/* each print with its frame and shadow, turned to its angle at three times the size and shrunk once, which keeps it crisp */
-async function cards() {
-  const R = folderRects(), S = 3;
-  for (const [i, t] of tiles.entries()) { const { w, h, r } = R[i], b = t.thumb; if (!b || t.card && t.card.w === w && t.card.r === r && t.card.d === dpr) continue;
-    const a = r * Math.PI / 180, W = Math.ceil((w * Math.cos(a) + h * Math.abs(Math.sin(a)) + 64) * dpr), H = Math.ceil((h * Math.cos(a) + w * Math.abs(Math.sin(a)) + 72) * dpr), c = document.createElement('canvas'), x = c.getContext('2d'); c.width = W * S; c.height = H * S;
-    const box = (i, q) => { x.beginPath(); x.roundRect ? x.roundRect(i - w / 2, i - h / 2, w - i * 2, h - i * 2, q) : x.rect(i - w / 2, i - h / 2, w - i * 2, h - i * 2); };
-    x.imageSmoothingQuality = 'high'; x.translate(c.width / 2, c.height / 2); x.scale(dpr * S, dpr * S); x.rotate(a);
-    x.save(); x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = 18 * dpr * S; x.shadowOffsetX = 6 * Math.sin(-a) * dpr * S; x.shadowOffsetY = 6 * Math.cos(a) * dpr * S; x.fillStyle = '#f4f1ea'; box(0, 4); x.fill(); x.restore();
-    const k = Math.max(w / b.width, h / b.height), sw = w / k, sh = h / k; box(7, 0); x.clip(); x.drawImage(b, (b.width - sw) / 2, (b.height - sh) / 2, sw, sh, -w / 2, -h / 2, w, h);
-    try { t.card = { b: await createImageBitmap(crispen(await createImageBitmap(c, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' }), .1)), w, r, d: dpr }; } catch (e) { return; }
-    dirty = true; }
+const here = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+let helpers = null, turn = 0; const asked = new Map();
+function helped(...job) { /* two helpers share the prints. If workers aren't allowed here, the page does it itself */
+  if (helpers === null) try {
+    const url = URL.createObjectURL(new Blob([`const bake=${bake};onmessage=async e=>{const[n,job]=e.data;try{const b=await bake(...job,(w,h)=>new OffscreenCanvas(w,h));postMessage([n,b],[b])}catch(x){postMessage([n])}}`], { type: 'text/javascript' }));
+    helpers = [0, 1].map(() => { const k = new Worker(url); k.onmessage = e => { const [n, b] = e.data, q = asked.get(n); asked.delete(n); b ? q.ok(b) : bake(...q.job, here).then(q.ok, q.no); };
+      k.onerror = () => { helpers = []; asked.forEach(q => bake(...q.job, here).then(q.ok, q.no)); asked.clear(); }; return k; });
+  } catch (e) { helpers = []; }
+  if (!helpers.length) return bake(...job, here);
+  return new Promise((ok, no) => { const n = turn++; asked.set(n, { job, ok, no }); try { helpers[n % 2].postMessage([n, job]); } catch (e) { asked.delete(n); bake(...job, here).then(ok, no); } });
+}
+async function card(t) {
+  const { w, h, r } = folderRects()[tiles.indexOf(t)]; if (!t.thumb || t.card && t.card.w === w && t.card.r === r && t.card.d === dpr) return;
+  const d = dpr, b = await helped(t.thumb, w, h, r, d).catch(() => null); if (b && d === dpr) { t.card = { b, w, r, d }; dirty = true; }
 }
 /* full-quality pictures for the grid: one at the widest a tile gets, one made exactly for the resting grid */
 let filled = false;
@@ -243,27 +253,34 @@ const landed = () => { intro = null; if (!touch && fF.matches(':hover')) peekFol
    The first time anything is drawn the graphics card also has to set itself up, so the cover is first drawn in place behind a veil that looks
    like the empty desk, and the entrance starts once frames arrive evenly */
 let leave = null; /* ends the entrance at once, wherever it is */
+const steady = (cap, off) => new Promise(ok => { const gaps = []; let last = 0, t0 = 0, even = 0;
+  const tick = now => { t0 ||= now; if (last) gaps.push(now - last); last = now; const usual = [...gaps].sort((a, b) => a - b)[gaps.length >> 1] || 0;
+    even = gaps.length > 2 && gaps.at(-1) < Math.min(usual * 1.5 + 1, 26) ? even + 1 : 0; even > 5 || now - t0 > cap || off() ? ok() : requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
 function entrance(R) {
-  const veil = el('div', 'veil'), shaking = [], going = [], prints = [];
-  const whole = tiles.every(t => t.card); if (whole) tiles.forEach((t, i) => { const { b } = t.card, r = R[i], c = document.createElement('canvas'); c.className = 'print'; c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0);
-    c.style.cssText = `width:${b.width / dpr}px;height:${b.height / dpr}px;left:${Math.round((r.x + r.w / 2) * dpr - b.width / 2) / dpr}px;top:${Math.round((r.y + r.h / 2) * dpr - b.height / 2) / dpr}px`; prints.push(c); });
-  layer.append(...prints); document.body.append(veil); if (whole) cv.style.opacity = 0;
-  const parts = [fB, fF, pol, ...prints], still = n => n === pol ? 'rotate(-5deg)' : 'none', run = (n, k, o) => { const a = n.animate(k, { fill: 'backwards', ...o }); going.push(a); return a; };
-  parts.forEach(n => shaking.push(n.animate([{ transform: `translate3d(0,.4px,0) ${n === pol ? still(n) : ''}` }, { transform: `translate3d(0,0,0) ${n === pol ? still(n) : ''}` }], { duration: 120, iterations: Infinity })));
-  let over = false; leave = () => { if (over) return; over = true; leave = null; veil.remove();
-    const dy = parts.map(n => new DOMMatrix(getComputedStyle(n).transform).m42); [...shaking, ...going].forEach(a => a.cancel()); cv.style.opacity = '';
-    parts.forEach((n, i) => { if (Math.abs(dy[i]) < 1) return; if (i < 3) gsap.set(n, { y: dy[i] }); else place(tiles[i - 3], { ...R[i - 3], y: R[i - 3].y + dy[i] }); }); /* opened halfway: carry on from where things are */
-    dirty = true; prints.length && requestAnimationFrame(() => prints.forEach(c => c.remove())); };
-  const ready = new Promise(ok => { const gaps = []; let last = 0, t0 = 0, even = 0, n = 0;
-    const tick = now => { t0 ||= now; if (last) gaps.push(now - last); last = now; n++; const usual = [...gaps].sort((a, b) => a - b)[gaps.length >> 1] || 0;
-      even = gaps.length > 3 && gaps.at(-1) < Math.min(usual * 1.5 + 1, 26) ? even + 1 : 0;
-      n > 14 && even > 9 || now - t0 > 1400 || over ? ok() : requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
-  ready.then(() => { if (over) return; const H = innerHeight, out = 'cubic-bezier(.16,1,.3,1)', low = css('--fh') * .6, q = calm ? 0 : 1;
+  const veil = el('div', 'veil'), shaking = [], going = [], prints = [], q = calm ? 0 : 1, low = css('--fh') * .6, parts = [fB, fF, pol]; let over = false;
+  document.body.append(veil); cv.style.opacity = 0;
+  const run = (n, k, o) => { const a = n.animate(k, { fill: 'backwards', ...o }); going.push(a); return a; }, down = n => new DOMMatrix(getComputedStyle(n).transform).m42;
+  parts.forEach(n => { const turn = n === pol ? 'rotate(-5deg)' : ''; shaking.push(n.animate([{ transform: `translate3d(0,.4px,0) ${turn}` }, { transform: `translate3d(0,0,0) ${turn}` }], { duration: 120, iterations: Infinity })); });
+  leave = () => { if (over) return; over = true; leave = null; veil.remove();
+    const dy = parts.map(down), py = tiles.map((t, i) => !prints[i] || getComputedStyle(prints[i]).opacity < 1 ? low : down(prints[i]));
+    [...shaking, ...going].forEach(a => a.cancel()); cv.style.opacity = ''; /* opened halfway: carry on from where things are */
+    parts.forEach((n, i) => { if (Math.abs(dy[i]) >= 1) gsap.set(n, { y: dy[i] }); }); tiles.forEach((t, i) => { if (Math.abs(py[i]) >= 1) place(t, { ...R[i], y: R[i].y + py[i] }); });
+    dirty = true; requestAnimationFrame(() => prints.forEach(c => c.remove())); };
+  /* prints that are ready in time are laid out before anything moves. On a slow connection the folder doesn't wait for them:
+     they are handed over one per frame once it has landed */
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  const lay = async spread => { await printed; for (const [i, t] of tiles.entries()) { if (over) return; if (!t.card) continue;
+    const { b } = t.card, r = R[i], c = document.createElement('canvas'); c.className = 'print'; c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0);
+    c.style.cssText = `opacity:.004;width:${b.width / dpr}px;height:${b.height / dpr}px;left:${Math.round((r.x + r.w / 2) * dpr - b.width / 2) / dpr}px;top:${Math.round((r.y + r.h / 2) * dpr - b.height / 2) / dpr}px`;
+    prints[i] = c; layer.append(c); if (spread) await new Promise(requestAnimationFrame); } };
+  (async () => { const inTime = await Promise.race([printed.then(() => true), pause(700)]); if (inTime) await lay(); await steady(500, () => over); if (over) return; const H = innerHeight, out = 'cubic-bezier(.16,1,.3,1)', t0 = performance.now();
     [fB, fF].forEach(n => run(n, [{ transform: `translate3d(0,${H * .9}px,0)` }, { transform: 'translate3d(0,0,0)' }], { duration: 1100 * q, easing: out }));
     run(pol, [{ transform: `translate3d(0,${-H}px,0) rotate(14deg)` }, { transform: 'translate3d(0,0,0) rotate(-5deg)' }], { duration: 900 * q, delay: 350 * q, easing: out });
-    prints.forEach((c, i) => { const o = { duration: 900 * q, delay: (750 + i * 45) * q }; run(c, [{ transform: `translate3d(0,${low}px,0)` }, { transform: 'translate3d(0,0,0)' }], { ...o, easing: 'cubic-bezier(.34,1.42,.5,1)' }); run(c, [{ opacity: 0 }, { opacity: 1 }], { ...o, easing: 'step-start' }); });
-    shaking.forEach(a => a.cancel()); veil.remove();
-    Promise.all(going.map(a => a.finished)).then(() => { leave?.(); landed(); }, () => {}); });
+    shaking.forEach(a => a.cancel()); veil.remove(); if (!inTime) { await pause(480 * q); await lay(true); } if (over) return;
+    const wait = Math.max(0, 750 - (performance.now() - t0));
+    prints.forEach((c, i) => { const o = { duration: 900 * q, delay: (wait + i * 45) * q }; c.style.opacity = '';
+      run(c, [{ transform: `translate3d(0,${low}px,0)` }, { transform: 'translate3d(0,0,0)' }], { ...o, easing: 'cubic-bezier(.34,1.42,.5,1)' }); run(c, [{ opacity: .004 }, { opacity: 1 }], { ...o, easing: 'step-start' }); });
+    Promise.all(going.map(a => a.finished)).then(() => { leave?.(); landed(); }, () => {}); })();
 }
 function openFolder(quick) {
   state.page = 'work'; const done = () => { [fF, fB, pol].forEach(n => n.hidden = true); gsap.set([fF, fB, pol], { y: 0 }); state.busy = false; };
@@ -284,6 +301,7 @@ const peekFolder = l => state.page === 'cover' && !intro && folderRects(l).forEa
 
 /* ------------------------------------------------ sheets */
 let z = 20;
+const portrait = () => $$('img[data-later]').forEach(i => { i.sizes = i.dataset.sizes; i.srcset = i.dataset.later; i.removeAttribute('data-later'); });
 function show(name) {
   const from = state.page; if (from === name) return;
   const cur = $('#' + from), next = $('#' + name);
@@ -293,12 +311,12 @@ function show(name) {
   if (name === 'work') { hot = null; tiles.forEach(t => t.n.classList.remove('hot')); settle({ duration: .01 }); gsap.to(cur, { yPercent: 101, duration: .7, ease: 'expo.inOut', onComplete: () => { cur.hidden = true; } }); return; }
   next.hidden = false; next.scrollTop = 0; next.style.zIndex = Math.min(++z, 29); if (z > 28) { z = 21; if (cur && cur.id !== 'cover') cur.style.zIndex = 20; next.style.zIndex = 21; }
   gsap.fromTo(next, { yPercent: 101 }, { yPercent: 0, duration: .85, ease: 'expo.out', overwrite: true, onComplete: () => { $$('.sheet').forEach(s => { if (s !== next && s.id !== 'work') s.hidden = true; }); } });
-  if (name === 'about') {
+  if (name === 'about') { portrait();
     abSet(0);
     gsap.fromTo('.ab1 .pic img', { scale: 1.2 }, { scale: 1, duration: 1.5, delay: .1, ease: 'expo.out' });
     gsap.fromTo('.ab1 .hi>*', { y: 60, opacity: 0 }, { y: 0, opacity: 1, duration: .8, delay: .25, stagger: .06, ease: 'expo.out', clearProps: 'transform,opacity' });
   }
-  if (name === 'contact') {
+  if (name === 'contact') { portrait();
     gsap.fromTo('.c-pic', { clipPath: 'inset(100% 0 0 0 round 24px)' }, { clipPath: 'inset(0% 0 0 0 round 24px)', duration: 1, delay: .2, ease: 'expo.inOut', clearProps: 'clipPath' });
     gsap.fromTo('.c-pic img', { scale: 1.25 }, { scale: 1, duration: 1.4, delay: .3, ease: 'expo.out' });
     gsap.fromTo('.links>*', { '--l': 0 }, { '--l': 1, duration: .9, delay: .45, stagger: .07, ease: 'expo.inOut' });
@@ -539,11 +557,12 @@ let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() 
 size(); fitCanvas();
 const start = () => { const to = byId[location.hash.slice(1)] ? location.hash.slice(1) : ''; plain('replaceState', to); /* only links to one project skip the cover */
   size(); document.body.classList.remove('wait'); route(to, true); setTimeout(() => filled || fill(!to), to ? 0 : 1500);
-  const ahead = () => setTimeout(() => { line.push(...PROJECTS.flatMap(p => shots(p, 1)), ...PROJECTS.flatMap(p => shots(p))); fetchAhead(); }, 5000);
+  const ahead = () => setTimeout(() => { portrait(); line.push(...PROJECTS.flatMap(p => shots(p, 1)), ...PROJECTS.flatMap(p => shots(p))); fetchAhead(); }, 5000);
   if (!thrifty && !phone()) document.readyState === 'complete' ? ahead() : addEventListener('load', ahead); };
-/* the opening waits until everything in it is ready to draw, so nothing pops in halfway */
+/* the folder and the portrait come in as soon as they can be drawn. The prints get ready meanwhile and rise out of the folder once it has landed */
+const printed = thumbs();
 const grains = ['folder', 'desk'].map(n => { const i = new Image(); i.src = `img/grain-${n}.png`; return i; });
-Promise.race([Promise.all([...['40px "League Gothic"', 'italic 20px "Instrument Serif"', '14px "PT Mono"', '16px "Inter Tight"', '500 16px "Inter Tight"'].map(f => document.fonts.load(f)), thumbs(), ...[$('#polaroid img'), ...grains].map(i => i.decode().catch(() => {}))]), new Promise(r => setTimeout(r, 4000))]).then(start);
+Promise.race([Promise.all([...['40px "League Gothic"', 'italic 20px "Instrument Serif"', '14px "PT Mono"', '16px "Inter Tight"', '500 16px "Inter Tight"'].map(f => document.fonts.load(f)), ...[$('#polaroid img'), ...grains].map(i => i.decode().catch(() => {}))]), new Promise(r => setTimeout(r, 4000))]).then(start);
 /* add ?fps to the address to see how smoothly this computer draws the page */
 if (/[?&]fps/.test(location.search)) { const o = el('div', 'fps'); document.body.append(o); let f = [], g = ''; try { const w = document.createElement('canvas').getContext('webgl'), x = w.getExtension('WEBGL_debug_renderer_info'); g = w.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : w.RENDERER); } catch (e) { g = 'no graphics card in use'; }
   let q = performance.now(), low = 999, bad = 0; const tick = n => { f.push(n - q); q = n; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
