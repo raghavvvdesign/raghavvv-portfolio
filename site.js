@@ -20,18 +20,6 @@ if (calm) gsap.globalTimeline.timeScale(50);
 const state = { page: 'cover', busy: false, project: null };
 let keys = false; const byId = Object.fromEntries(PROJECTS.map(p => [p.id, p]));
 
-/* ------------------------------------------------ smooth pictures
-   A picture in a box that changes size is laid out once, uncropped, at the largest size it will need, and then only
-   scaled. Same crop as object-fit:cover, without repainting a big photo on every frame. */
-const lay = (i, w, h) => { i.ar = i.dataset.n ? IMG[i.dataset.n][2] : i.ar0 || (i.naturalWidth || i.width) / (i.naturalHeight || i.height) || w / h; const n = Math.max(w, h * i.ar);
-  if (!(i.bw >= n * .98 && i.bw <= n * 2.5)) { i.bw = n; i.style.width = n + 'px'; i.style.height = n / i.ar + 'px'; } };
-const scale = (i, w, h) => i.style.transform = `translate(-50%,-50%) scale(${Math.max(w, h * i.ar) / i.bw})`;
-/* a loose picture box travels from rect a to rect b */
-function grow(f, a, b, o) {
-  const ims = $$('img,canvas', f), r = { ...a }, put = () => { f.style.width = r.width + 'px'; f.style.height = r.height + 'px'; f.style.transform = `translate(${r.left}px,${r.top}px)`; ims.forEach(i => scale(i, r.width, r.height)); };
-  ims.forEach(i => { lay(i, a.width, a.height); lay(i, b.width, b.height); }); put(); return gsap.to(r, { ...b, ...o, onUpdate: put });
-}
-
 /* ------------------------------------------------ static sheets */
 const count = g => PROJECTS.filter(p => g === 'All' || p.group === g).length;
 $('.filters').innerHTML = ['All', 'Branding', 'Packaging'].map(g => `<button data-f="${g}" aria-pressed="${g === 'All'}">${g}<sup>${count(g)}</sup></button>`).join('');
@@ -215,7 +203,7 @@ function heat(id) {
   hot = id; tiles.forEach(t => t.n.classList.toggle('hot', t.p.id === id)); settle({ duration: .8 });
   const t = tiles.find(t => t.p.id === id); if (!t) return;
   dwell = setTimeout(async () => { /* only once the mouse has rested here */
-    ready(t.p); if (calm) return;
+    ready(t.p); heroArt(t); if (calm) return;
     t.pk ??= Promise.all(t.p.peek.map(n => photo(n, need(n, t.w, t.h)).catch(() => null))); const pk = (await t.pk).filter(Boolean); if (hot !== id || !P.hidden || state.page !== 'work') return;
     let k = 0; const flip = () => { t.flip = pk[k++ % (pk.length + 1)] || null; dirty = true; }; clearInterval(peek); peek = setInterval(flip, 750);
   }, 850);
@@ -307,9 +295,9 @@ const svg = async n => svgCache[n] ??= await (await fetch(`img/${n}.svg`)).text(
 
 /* loading, always at full quality: a project loads screen by screen, then the next project gets ready.
    later() writes a picture that waits, wake() loads every picture on one screen */
-const wake = b => Promise.all([...$$('img[data-w-src]', b).map(i => {
+const wake = (b, soft) => Promise.all([...$$('img[data-w-src]', b).map(i => {
   for (const k of ['sizes', 'srcset', 'src']) { const v = i.getAttribute('data-w-' + k); i.removeAttribute('data-w-' + k); if (v) i[k] = v; }
-  return i.decode().catch(() => {}).then(() => { i.style.background = ''; });
+  return (soft ? new Promise(r => { if (i.complete) r(); i.onload = i.onerror = r; }) : i.decode()).catch(() => {}).then(() => { i.style.background = ''; });
 }), ...$$('video[data-poster]', b).map(v => { v.poster = v.dataset.poster; v.removeAttribute('data-poster'); v.preload = 'auto'; })]);
 /* the size a cell will be drawn at, known before it exists */
 const room = (c, single) => { const s = phone(), a = s ? c.m : c.d; return a && (single && !s ? [innerWidth, innerHeight] : [innerWidth * a[2] / (s ? 4 : 12), innerHeight * a[3] / (s ? 8 : 6)]); };
@@ -343,7 +331,7 @@ function ink(n) {
   const b = $$('.base', n), d = $$('.det', n); if (!b.length) return;
   gsap.killTweensOf([...b, ...d]);
   gsap.set(b, { fillOpacity: 0, strokeDasharray: 1, strokeDashoffset: 1 }); gsap.set(d, { opacity: 0 });
-  gsap.timeline({ delay: .55 }).to(b, { strokeDashoffset: 0, duration: 1.7, ease: 'power2.inOut' }).to(b, { fillOpacity: 1, duration: .35 }, '-=.15').to(d, { opacity: 1, duration: .4, stagger: { amount: .6 } }, '<.1');
+  gsap.timeline({ delay: .95 }).to(b, { strokeDashoffset: 0, duration: 1.7, ease: 'power2.inOut' }).to(b, { fillOpacity: 1, duration: .35 }, '-=.15').to(d, { opacity: 1, duration: .4, stagger: { amount: .6 } }, '<.1');
 }
 function build(p) {
   P.innerHTML = ''; P.style.background = p.bg;
@@ -362,8 +350,17 @@ function build(p) {
   $$('[data-zoom]', P).forEach(b => b.onclick = () => zoom(b));
   P.dataset.next = next.id; at = 0; boards[0].classList.add('on'); fit(p); ui();
   const mine = boards; hold = true; makeWay(shots(p).map(([k]) => k));
-  mine.slice(2).reduce((done, b) => done.then(() => boards === mine && wake(b)), Promise.all([...$$('.hero img', P).map(i => i.decode().catch(() => {})), wake(boards[1])]))
+  /* everything else loads once the opening has played, and never while screens are sliding */
+  const calmly = () => new Promise(r => { const ask = () => boards !== mine || !lock ? r() : setTimeout(ask, 120); ask(); }), mineStill = f => () => boards === mine && f();
+  const steps = [() => Promise.all($$('.hero img', P).map(i => i.decode().catch(() => {}))), () => warm(at + 1), ...mine.slice(2).map(b => () => wake(b, true))];
+  steps.reduce((done, f) => done.then(calmly).then(mineStill(f)), Promise.resolve()).then(calmly)
     .then(() => { if (boards !== mine) return; hold = false; ready(next, phone() ? 1 : 9); fetchAhead(); });
+}
+/* the screen next to this one is painted ahead of time, all but invisible, so it only has to slide */
+const chill = keep => boards.forEach(b => { if (!keep.includes(b)) { b.classList.remove('warm'); b.inert = false; } });
+async function warm(i) {
+  const b = boards[i], mine = boards; if (!b) return; await wake(b);
+  if (boards !== mine || lock || Math.abs(i - at) !== 1 || b.classList.contains('on')) return; b.style.zIndex = ''; b.inert = true; b.classList.add('warm');
 }
 function fit() {
   const h = $('.b0 h2', P); if (!h) return; h.style.fontSize = '100px'; h.style.width = 'max-content'; const w = h.offsetWidth; h.style.width = '';
@@ -382,53 +379,87 @@ const pieces = b => b.classList.contains('b0') ? [$('h2', b), $('.facts', b), $(
 function to(i) {
   if (lock || i === at || !boards[i]) return; lock = true;
   const a = boards[at], b = boards[i], dir = i > at ? 1 : -1, H = innerHeight; at = i;
-  a.style.zIndex = 1; b.style.zIndex = 2; b.classList.add('on'); wake(b);
+  chill([]); a.style.zIndex = 1; b.style.zIndex = 2; b.classList.add('on'); wake(b);
   const run = (list, inn) => { const cols = [...new Set(list.map(n => Math.round(n.getBoundingClientRect().left)))].sort((x, y) => x - y);
     list.forEach(n => { const c = cols.indexOf(Math.round(n.getBoundingClientRect().left)), s = (c % 2 ? -1 : 1) * dir;
       gsap.killTweensOf(n); gsap.fromTo(n, { y: inn ? s * H : 0 }, { y: inn ? 0 : -s * H, duration: 1, delay: c * .045, ease: 'expo.inOut' }); }); };
   gsap.set(pieces(b), { y: 0 }); const A = pieces(a), B = pieces(b); run(A); run(B, true);
   $$('[data-svg]', b).forEach(ink);
-  if (!calm) $$('video', b).forEach(v => { v.currentTime = 0; gsap.delayedCall(.7, () => v.play().catch(() => {})); }); /* films start as their board lands */
+  if (!calm) $$('video', b).forEach(v => { v.currentTime = 0; gsap.delayedCall(1.15, () => boards[at] === b && v.play().catch(() => {})); }); /* films start as their board lands */
   const pop = $('.pop img', b); if (pop) gsap.fromTo(pop, { yPercent: 60, rotation: -8 }, { yPercent: 0, rotation: 0, duration: 1.1, delay: .65, ease: 'back.out(1.4)' });
-  gsap.delayedCall(.35, ui); gsap.delayedCall(1.2, () => { a.classList.remove('on'); $$('video', a).forEach(v => v.pause()); gsap.set(A, { y: 0 }); lock = false; });
+  gsap.delayedCall(.35, ui); gsap.delayedCall(1.2, () => { a.classList.remove('on'); $$('video', a).forEach(v => v.pause()); gsap.set(A, { y: 0 }); lock = false; warm(i + dir); warm(i - dir); });
 }
 function go(d) { if (lock) return; if (d > 0 && at === boards.length - 1) return hash(P.dataset.next); if (d < 0 && !at) return hash('work'); to(at + d); }
 
-const clip = r => `inset(${r.top}px ${innerWidth - r.right}px ${innerHeight - r.bottom}px ${r.left}px round 16px)`;
+/* the picture on a project's cover, made at the size it is shown */
+const heroArt = t => t.hero ??= photo(t.p.hero, need(t.p.hero, innerWidth * (phone() ? 1 : t.p.out ? .45 : t.p.wide ? .7 : .55), innerHeight * .85)).then(b => t.heroB = b).catch(() => null);
+const asCanvas = (b, w = b.naturalWidth, h = b.naturalHeight) => { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(b, 0, 0, w, h); return c; };
+const full = () => ({ left: 0, top: 0, width: innerWidth, height: innerHeight }), box = r => ({ left: r.left, top: r.top, width: r.width ?? r.right - r.left, height: r.height ?? r.bottom - r.top });
+/* the moving panel and the picture on it are drawn on one canvas, so opening and closing cost the same on every frame */
+const st = document.createElement('canvas'), sx = st.getContext('2d'); st.className = 'stage';
+function stage(o) { const W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr); if (st.width !== W || st.height !== H) { st.width = W; st.height = H; } st.style.width = W / dpr + 'px'; st.style.height = H / dpr + 'px';
+  P.prepend(st); return o; }
+function frameOf({ bg, pics, a, b, pa, pb, k, back }) {
+  const mix = (p, q) => ({ left: p.left + (q.left - p.left) * k, top: p.top + (q.top - p.top) * k, width: p.width + (q.width - p.width) * k, height: p.height + (q.height - p.height) * k });
+  const path = (r, c) => { sx.beginPath(); sx.roundRect(r.left, r.top, r.width, r.height, c); }, r = mix(a, b);
+  sx.setTransform(dpr, 0, 0, dpr, 0, 0); sx.clearRect(0, 0, innerWidth, innerHeight); sx.fillStyle = bg; path(r, rad * (back ? k : 1 - k)); sx.fill();
+  if (!pics.length) return; const q = mix(pa, pb); sx.save(); path(q, rad); sx.clip(); sx.imageSmoothingQuality = 'high';
+  for (const { img, o } of pics) { const s = Math.max(q.width / img.width, q.height / img.height), w = img.width * s, h = img.height * s; sx.globalAlpha = Math.max(o, .004); sx.drawImage(img, q.left + (q.width - w) / 2, q.top + (q.height - h) / 2, w, h); }
+  sx.restore();
+}
+const soon = f => requestAnimationFrame(() => requestAnimationFrame(f));
+let trip = 0;
 const frame = () => $('.hero .frame', P) || $('.hero', P);
 function openFrom(id, r) { origin = r; hash(id); }
 function openProject(id) {
-  const p = byId[id], t = tiles.find(t => t.p.id === id), swap = !P.hidden; let r = origin; origin = null;
-  if (swap) { /* next project rises over the last one */
-    const ghost = P.cloneNode(true); ghost.id = ''; ghost.style.cssText += ';position:fixed;inset:0;z-index:39;overflow:hidden'; document.body.append(ghost);
-    $$('.board', ghost).forEach(b => { if (!b.classList.contains('on')) b.remove(); }); gsap.to(ghost, { y: -innerHeight * .3, duration: .95, ease: 'expo.inOut', onComplete: () => ghost.remove() });
-    r = { top: innerHeight, right: innerWidth, bottom: innerHeight, left: 0 };
+  const p = byId[id], t = tiles.find(t => t.p.id === id), swap = !P.hidden, my = ++trip; let r = origin; origin = null;
+  gsap.killTweensOf(P); lock = true;
+  let ghost; if (swap) { /* next project rises over the last one, which is moved aside as it is, not copied */
+    $$('.board', P).forEach(b => { if (!b.classList.contains('on')) b.remove(); }); $$('.warm', P).forEach(b => b.remove()); $$('video', P).forEach(v => v.pause());
+    ghost = el('div', 'ghost'); ghost.style.background = P.style.background; ghost.append(...P.childNodes); document.body.append(ghost);
   } else if (!r) r = state.page === 'work' && t.on ? rectOf(t) : { top: innerHeight, right: innerWidth, bottom: innerHeight, left: 0 };
-  state.project = id; unpeek(); clearTimeout(cooling); P.hidden = false; P.classList.add('mv'); build(p); lock = true;
+  state.project = id; unpeek(); clearTimeout(cooling); P.hidden = false; build(p); lock = true;
   document.title = `${p.name}, Raghav Goyal`;
-  gsap.killTweensOf(P); const m = $('.hero img', P);
-  if (!swap && t.on && state.page === 'work') fly(p, r, frame().getBoundingClientRect(), .95);
-  else gsap.fromTo(m, { scale: 1.35 }, { scale: 1, duration: p.out ? .95 : 1.5, ease: 'expo.out', delay: .25 });
-  if (p.out) gsap.fromTo($('.hero .over', P), { clipPath: 'inset(0% 8.46% 0% 4.17%)', opacity: 0 }, { clipPath: 'inset(0% 0% 0% 0%)', opacity: 1, duration: .9, delay: 1.15, ease: 'expo.out' }); /* they slide out past the frame */
-  gsap.fromTo($('.b0 .facts', P), { opacity: 0 }, { opacity: 1, duration: .5, delay: .7 });
-  gsap.fromTo(P, { clipPath: clip(r) }, { clipPath: `inset(0px 0px 0px 0px round 0px)`, duration: .95, ease: 'expo.inOut', onComplete: () => { gsap.set(P, { clearProps: 'clipPath' }); P.classList.remove('mv'); lock = false; if (keys) $('.x', P)?.focus({ preventScroll: true }); } });
-  gsap.fromTo($$('.b0 h2 i', P), { yPercent: 108 }, { yPercent: 0, duration: .9, stagger: .03, delay: .45, ease: 'expo.out' });
-}
-/* the tile picture travels to its place in the project, and back */
-function fly(p, a, b, d, back) {
-  const h = $('.hero', P), f = el('div', 'fly', pic(p.hero)), i2 = copyOf(tiles.find(t => t.p === p)); f.append(i2); P.append(f); h.style.visibility = 'hidden';
-  const box = r => ({ left: r.left, top: r.top, width: r.width ?? r.right - r.left, height: r.height ?? r.bottom - r.top });
-  grow(f, box(a), box(b), { duration: d, ease: 'expo.inOut', onComplete: () => { if (!back) { h.style.visibility = ''; f.remove(); } } });
-  gsap.fromTo(i2, { opacity: back ? 0 : 1 }, { opacity: back ? 1 : 0, duration: d * .3, delay: d * .4 });
+  const hero = $('.hero', P), facts = $('.b0 .facts', P), letters = $$('.b0 h2 i', P), bars = $$('.p-ui', P), over = $('.over', hero);
+  gsap.set(letters, { yPercent: 108 }); gsap.set(facts, { opacity: 0 }); if (over) gsap.set(over, { opacity: 0 });
+  const done = () => { if (trip !== my) return; P.style.background = p.bg; lock = false; heroArt(t); if (keys) $('.x', P)?.focus({ preventScroll: true }); };
+  const words = d => { gsap.to(letters, { yPercent: 0, duration: .9, stagger: .03, delay: d, ease: 'expo.out' }); gsap.to(facts, { opacity: 1, duration: .5, delay: d + .25 });
+    if (over) gsap.fromTo(over, { clipPath: 'inset(0% 8.46% 0% 4.17%)', opacity: 0 }, { clipPath: 'inset(0% 0% 0% 0%)', opacity: 1, duration: .9, delay: d + .7, ease: 'expo.out' }); }; /* they slide out past the frame */
+  if (swap) { /* built below the window, picture unpacked, then the whole page slides up in one piece */
+    gsap.set(P, { y: innerHeight });
+    Promise.race([Promise.all($$('img', hero).map(i => i.decode().catch(() => {}))), new Promise(r => setTimeout(r, 450))]).then(() => soon(() => {
+      if (trip !== my) return ghost.remove();
+      gsap.to(ghost, { y: -innerHeight * .3, duration: .95, ease: 'expo.inOut', onComplete: () => ghost.remove() });
+      gsap.to(P, { y: 0, duration: .95, ease: 'expo.inOut', onComplete: () => { gsap.set(P, { clearProps: 'transform' }); done(); } }); words(.5);
+    }));
+    return;
+  }
+  /* a plain panel in the project's colour grows from the tile, the picture flies along on top, the words follow */
+  gsap.set(P, { clearProps: 'transform,opacity' }); P.style.background = 'none'; gsap.set(bars, { opacity: 0 }); hero.style.visibility = 'hidden';
+  const flying = t.on && state.page === 'work', a = box(r), s = stage({ bg: p.bg, pics: flying ? [{ img: copyOf(t), o: 1 }] : [], a, b: full(), pa: a, pb: flying ? box(frame().getBoundingClientRect()) : a, k: 0 });
+  const add = img => { const n = { img, o: 0 }; s.pics.push(n); return n; }, other = flying && p.tile !== p.hero, n = other && t.heroB && add(t.heroB); frameOf(s); heroArt(t);
+  soon(() => { if (trip !== my) return; const t0 = performance.now();
+    if (n) gsap.to(n, { o: 1, duration: .28, delay: .33 }); else if (other) t.hero.then(b => { if (b && s.k < 1 && trip === my) gsap.to(add(b), { o: 1, duration: .28, delay: Math.max(0, .33 - (performance.now() - t0) / 1000) }); });
+    gsap.to(s, { k: 1, duration: .95, ease: 'expo.inOut', onUpdate: () => trip === my && frameOf(s), onComplete: () => { if (trip !== my) return; done();
+      if (flying) Promise.all($$('.frame>span img, :scope>img', hero).map(i => i.decode().catch(() => {}))).then(() => { hero.style.visibility = ''; soon(() => soon(() => trip === my && st.remove())); }); else st.remove(); } });
+    gsap.to(bars, { opacity: 1, duration: .3, delay: .65 }); words(.58);
+    if (!flying) { const m = $('img', hero); m.decode().catch(() => {}).then(() => { if (trip !== my) return; hero.style.visibility = ''; gsap.fromTo(hero, { opacity: 0 }, { opacity: 1, duration: .4, delay: .5 }); gsap.fromTo(m, { scale: 1.2 }, { scale: 1, duration: 1.1, delay: .5, ease: 'expo.out' }); }); }
+  });
 }
 function closeProject() {
-  if (P.hidden) return; const id = state.project; state.project = null; hot = null; document.title = 'Raghav Goyal, brand identity and packaging';
+  if (P.hidden) return; const id = state.project, p = byId[id], t = tiles.find(t => t.p.id === id), my = ++trip; state.project = null; hot = null; document.title = 'Raghav Goyal, brand identity and packaging';
   tiles.forEach(t => t.n.classList.remove('hot')); settle({ duration: .01 }); lock = true; const g = gridRects()[id], home = state.page === 'work' && g;
-  const r = home ? { left: g.x, top: g.y, right: g.x + g.w, bottom: g.y + g.h } : { top: innerHeight, right: innerWidth, bottom: innerHeight, left: 0 };
-  if (home && !at) fly(byId[id], frame().getBoundingClientRect(), r, .75, true); else if (home) { const c = el('div', 'fly'); c.append(copyOf(tiles.find(t => t.p.id === id))); P.append(c); const q = { left: r.left, top: r.top, width: g.w, height: g.h }; grow(c, q, q, { duration: .01 }); gsap.fromTo(c, { opacity: 0 }, { opacity: 1, duration: .3, delay: .2 }); }
-  P.classList.add('mv'); gsap.killTweensOf(P); gsap.fromTo(P, { clipPath: `inset(0px 0px 0px 0px round 0px)` }, { clipPath: clip(r), duration: .75, ease: 'expo.inOut', onComplete: () => {
-    const end = () => { P.hidden = true; P.classList.remove('mv'); P.innerHTML = ''; gsap.set(P, { clearProps: 'clipPath,opacity' }); lock = false; };
-    home ? gsap.to(P, { opacity: 0, duration: .18, onComplete: end }) : end(); keys && tiles.find(t => t.p.id === id).n.focus({ preventScroll: true }); } });
+  gsap.killTweensOf(P); $$('.ghost').forEach(n => n.remove()); chill([]);
+  const end = () => { if (trip !== my) return; P.hidden = true; P.innerHTML = ''; boards = []; gsap.set(P, { clearProps: 'transform,opacity' }); lock = false; };
+  if (!home) { gsap.to(P, { y: innerHeight, duration: .75, ease: 'expo.inOut', onComplete: end }); return; }
+  gsap.set(P, { clearProps: 'transform' });
+  const b = { left: g.x, top: g.y, width: g.w, height: g.h }, tile = { img: copyOf(t), o: 0 }, pics = [tile]; let from = b;
+  if (!at) { const hero = $('.hero', P), m = $('img', hero); from = box(frame().getBoundingClientRect()); if (t.heroB) pics.unshift({ img: t.heroB, o: 1 }); else if (m.complete && m.naturalWidth) pics.unshift({ img: asCanvas(m), o: 1 }); else tile.o = 1; hero.style.visibility = 'hidden'; }
+  const s = stage({ bg: p.bg, pics, a: full(), b, pa: from, pb: b, k: 0, back: true }); frameOf(s); P.style.background = 'none';
+  soon(() => { if (trip !== my) return;
+    gsap.to($$('.board,.p-ui', P), { opacity: 0, duration: .22 }); gsap.to(tile, { o: 1, duration: .28, delay: at ? .15 : .3 });
+    gsap.to(s, { k: 1, duration: .75, ease: 'expo.inOut', onUpdate: () => trip === my && frameOf(s), onComplete: () => { if (trip !== my) return; gsap.to(P, { opacity: 0, duration: .18, onComplete: end }); keys && t.n.focus({ preventScroll: true }); } });
+  });
 }
 
 /* ------------------------------------------------ enlarge a picture */
@@ -437,7 +468,9 @@ function zoom(b) {
   const r = ($('.frame', b) || b).getBoundingClientRect(), im = new Image(), t = $('img', b); im.src = src(b.dataset.zoom); im.alt = t.alt; zb = b;
   const ar = $('.over', b) ? 5151 / 5625 : t.naturalWidth / t.naturalHeight || 1, m = phone() ? 10 : 56, w = Math.min(innerWidth - m * 2, (innerHeight - 120) * ar), h = w / ar;
   $('.fly', Z)?.remove(); const f = el('div', 'fly'); f.append(im); Z.append(f); Z.hidden = false; gsap.killTweensOf(Z); gsap.fromTo(Z, { opacity: 0 }, { opacity: 1, duration: .25 });
-  im.ar0 = ar; grow(f, { left: r.left, top: r.top, width: r.width, height: r.height }, { left: (innerWidth - w) / 2, top: (innerHeight - h) / 2, width: w, height: h }, { duration: .7, ease: 'expo.out' }); $('button', Z).focus();
+  /* laid out once at its final size, then only scaled up from where it was */
+  gsap.set(f, { left: (innerWidth - w) / 2, top: (innerHeight - h) / 2, width: w, height: h, opacity: 0, x: r.left + r.width / 2 - innerWidth / 2, y: r.top + r.height / 2 - innerHeight / 2, scale: Math.min(1, Math.max(r.width / w, r.height / h)) });
+  im.decode().catch(() => {}).then(() => soon(() => { gsap.to(f, { opacity: 1, duration: .2 }); gsap.to(f, { x: 0, y: 0, scale: 1, duration: .7, ease: 'expo.out' }); })); $('button', Z).focus();
 }
 const unzoom = () => { if (Z.hidden) return; gsap.to(Z, { opacity: 0, duration: .22, onComplete: () => { Z.hidden = true; } }); keys && zb?.focus({ preventScroll: true }); };
 Z.onclick = unzoom;

@@ -53,7 +53,9 @@ nav{display:flex;gap:6px;height:100%;align-items:flex-end}
 .tile.hot .chip span,.tile:focus-visible .chip span{max-width:260px}
 .tile.hot .chip,.tile:focus-visible .chip{grid-template-rows:auto 1fr}
 .at-cover .chip{opacity:0;transition:none}
-.fly :is(img,canvas){position:absolute;inset:auto;left:50%;top:50%;max-width:none;will-change:transform}
+.fly img{inset:0;width:100%;height:100%}
+.stage{position:absolute;left:0;top:0;pointer-events:none}
+.ghost{position:fixed;inset:0;z-index:39;overflow:hidden;will-change:transform;pointer-events:none}
 .wait :is(.folder,#tiles,#polaroid,#work,#strip){visibility:hidden}
 .tile:focus-visible{outline:0}.tile:focus-visible::after{content:'';position:absolute;inset:0;border-radius:inherit;border:3px solid var(--pink)}
 
@@ -167,7 +169,7 @@ nav{display:flex;gap:6px;height:100%;align-items:flex-end}
 }
 
 /* project */
-#project{position:fixed;inset:0;z-index:40;overflow:hidden;touch-action:none}
+#project{will-change:transform;position:fixed;inset:0;z-index:40;overflow:hidden;touch-action:none}
 .p-ui{position:absolute;z-index:5;left:0;right:0;padding:0 var(--pad);display:flex;align-items:center;justify-content:space-between;height:60px;font-weight:500;pointer-events:none;transition:color .5s .3s}
 .p-ui>*{pointer-events:auto}
 .p-ui.top{top:0}.p-ui.bot{bottom:0;height:54px}
@@ -180,6 +182,7 @@ nav{display:flex;gap:6px;height:100%;align-items:flex-end}
 .segs button[aria-current]::before{opacity:1}
 .board{position:absolute;inset:0;visibility:hidden;overflow:hidden}
 .board.on{visibility:visible}
+.board.warm{visibility:visible;opacity:.001}
 .bgrid{position:absolute;inset:60px var(--pad) 54px;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:repeat(6,minmax(0,1fr));gap:var(--gap)}
 .cell{position:relative;grid-area:var(--d);border-radius:var(--r);will-change:transform;min-width:0;min-height:0}
 .cell.only-m{display:none}
@@ -226,7 +229,6 @@ button.in{cursor:zoom-in}
 .hero .frame>span{position:absolute;inset:0;overflow:hidden;border-radius:var(--r)}
 .b0 .hero .over{inset:0 auto auto -4.778%;width:114.467%;height:100%;object-fit:fill;max-width:none}
 
-#project.mv{will-change:transform}
 @media (min-width:761px){.b0.side .low{position:absolute;inset:60px var(--pad) 54px;pointer-events:none}.b0.side .low>*{pointer-events:auto}
 .b0.side .hero{grid-column:7/13}.b0.side .facts{grid-column:1/7;padding-top:calc(var(--nh,30vh) + 34px)}}
 #zoom{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.9);cursor:zoom-out}
