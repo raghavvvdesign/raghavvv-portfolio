@@ -43,31 +43,22 @@ nav{display:flex;gap:6px;height:100%;align-items:flex-end}
 
 /* project tiles */
 #tiles{position:fixed;inset:0;z-index:12;pointer-events:none}
-.tile{position:absolute;left:0;top:0;pointer-events:auto;overflow:hidden;border-radius:var(--r);background:#ccc}
-.tile img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-/* the small print stays on top until the full picture has loaded and decoded */
-.tile .thumbpic{transition:opacity .2s}body:not(.at-cover) .tile.got .thumbpic{opacity:0}
-.tile .pk{visibility:hidden}.tile .pk.on{visibility:visible}
-.tile::after{content:'';position:absolute;inset:0;border-radius:inherit;border:7px solid #f4f1ea;opacity:0;transition:opacity .5s .1s}
-.at-cover .tile::after{opacity:1}.at-cover .tile img{clip-path:inset(3px)}.at-cover .tile{background:#f4f1ea;border-radius:4px;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.35)}
-.chip{position:absolute;left:-1px;bottom:-1px;max-width:calc(100% - 8px);padding:9px 18px 9px 16px;border-radius:0 14px 0 0;display:grid;grid-template-rows:auto 0fr;transition:transform .5s cubic-bezier(.2,.8,.2,1),grid-template-rows .45s cubic-bezier(.2,.8,.2,1)}
+#prints{position:absolute;left:0;top:0}
+.tile{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;contain:layout size;pointer-events:auto;border-radius:var(--r)}
+.at-cover .tile{pointer-events:none}
+.fps{position:fixed;z-index:99;left:0;bottom:0;padding:6px 12px;background:#000;color:#fff;font:14px/1.4 'PT Mono',monospace;pointer-events:none}
+.chip{position:absolute;left:0;bottom:0;will-change:transform;max-width:calc(100% - 8px);padding:9px 18px 9px 16px;border-radius:0 14px 0 var(--r);display:grid;grid-template-rows:auto 0fr;transition:opacity .35s .75s,grid-template-rows .45s cubic-bezier(.2,.8,.2,1)}
 .chip b{font:400 14px/1.3 'PT Mono',monospace;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
 .chip span{overflow:hidden;min-height:0;max-width:0;white-space:nowrap;font:400 12px/1.5 'PT Mono',monospace;transition:max-width .45s cubic-bezier(.2,.8,.2,1)}
 .tile.hot .chip span,.tile:focus-visible .chip span{max-width:260px}
 .tile.hot .chip,.tile:focus-visible .chip{grid-template-rows:auto 1fr}
-.at-cover .chip{transform:translateY(110%)}
-/* cut photo and label as one shape, so no sliver of photo shows around the label's rounded corner */
-body:not(.at-cover) .tile{overflow:visible;clip-path:inset(0 round var(--r));background:none}
-/* while tiles move: every picture is painted once and the graphics card does the scaling (see glide in site.js).
-   At rest these classes go away and the browser draws everything pin sharp */
-.tile.mv,.tile.fast{will-change:transform}
-body .tile.tile.fast{overflow:hidden;clip-path:none}
-.tile.fast img,.fly img{inset:auto;left:50%;top:50%;max-width:none;will-change:transform}
+.at-cover .chip{opacity:0;transition:none}
+.fly :is(img,canvas){position:absolute;inset:auto;left:50%;top:50%;max-width:none;will-change:transform}
 .wait :is(.folder,#tiles,#polaroid,#work,#strip){visibility:hidden}
-body:not(.at-cover) .tile:focus-visible::after{opacity:1;border:3px solid var(--pink)}
+.tile:focus-visible{outline:0}.tile:focus-visible::after{content:'';position:absolute;inset:0;border-radius:inherit;border:3px solid var(--pink)}
 
 /* the folder */
-.folder{position:fixed;left:50%;top:50%;width:var(--fw);height:var(--fh);margin:calc(var(--fh)*-.36) 0 0 calc(var(--fw)*-.5);perspective:1800px}
+.folder{will-change:transform;position:fixed;left:50%;top:50%;width:var(--fw);height:var(--fh);margin:calc(var(--fh)*-.36) 0 0 calc(var(--fw)*-.5);perspective:1800px}
 #f-back{z-index:9}#f-front{z-index:13;cursor:pointer}
 .back{position:absolute;inset:0;background:#585858;border-radius:10px;box-shadow:0 40px 80px rgba(0,0,0,.45)}
 .ftab{position:absolute;right:0;top:-38px;height:52px;width:30%;border-radius:12px 12px 0 0;background:#585858;color:#ececec;font:normal 14px/38px 'PT Mono',monospace;letter-spacing:.05em;text-align:right;padding-right:20px}

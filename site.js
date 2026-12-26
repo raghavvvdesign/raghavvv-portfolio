@@ -23,12 +23,12 @@ let keys = false; const byId = Object.fromEntries(PROJECTS.map(p => [p.id, p]));
 /* ------------------------------------------------ smooth pictures
    A picture in a box that changes size is laid out once, uncropped, at the largest size it will need, and then only
    scaled. Same crop as object-fit:cover, without repainting a big photo on every frame. */
-const lay = (i, w, h) => { i.ar = i.dataset.n ? IMG[i.dataset.n][2] : i.ar0 || i.naturalWidth / i.naturalHeight || w / h; const n = Math.max(w, h * i.ar);
+const lay = (i, w, h) => { i.ar = i.dataset.n ? IMG[i.dataset.n][2] : i.ar0 || (i.naturalWidth || i.width) / (i.naturalHeight || i.height) || w / h; const n = Math.max(w, h * i.ar);
   if (!(i.bw >= n * .98 && i.bw <= n * 2.5)) { i.bw = n; i.style.width = n + 'px'; i.style.height = n / i.ar + 'px'; } };
 const scale = (i, w, h) => i.style.transform = `translate(-50%,-50%) scale(${Math.max(w, h * i.ar) / i.bw})`;
 /* a loose picture box travels from rect a to rect b */
 function grow(f, a, b, o) {
-  const ims = $$('img', f), r = { ...a }, put = () => { f.style.width = r.width + 'px'; f.style.height = r.height + 'px'; f.style.transform = `translate(${r.left}px,${r.top}px)`; ims.forEach(i => scale(i, r.width, r.height)); };
+  const ims = $$('img,canvas', f), r = { ...a }, put = () => { f.style.width = r.width + 'px'; f.style.height = r.height + 'px'; f.style.transform = `translate(${r.left}px,${r.top}px)`; ims.forEach(i => scale(i, r.width, r.height)); };
   ims.forEach(i => { lay(i, a.width, a.height); lay(i, b.width, b.height); }); put(); return gsap.to(r, { ...b, ...o, onUpdate: put });
 }
 
@@ -90,33 +90,92 @@ abUi();
   g.onmouseleave = () => focus(-1); }
 
 /* ------------------------------------------------ work tiles
-   Each tile owns a plain rect {x,y,w,h,r}. Everything (folder, grid,
-   filter, hover) is just a new set of target rects. */
-/* in the folder the prints are small, so they use copies made for that size (img/cover, make_cover_thumbs.py) */
-const cover = n => `<img class="thumbpic" src="img/cover/${n}-360.webp" srcset="${[240, 360, 540, 800].map(w => `img/cover/${n}-${w}.webp ${w}w`).join(', ')}" sizes="(max-width:760px) 26vw, 18vw" alt="" draggable="false">`;
-const layer = $('#tiles'), tiles = PROJECTS.map(p => {
-  const n = el('button', 'tile', later(set(p.tile), 'alt=""') + cover(p.tile) + `<span class="chip" style="background:${p.bg};color:${p.ink}"><b>${p.name}</b><span>${p.facts.Client || p.facts.About}</span></span>`);
+   Each tile owns a plain rect {x,y,w,h,r}. Everything (folder, grid, filter, hover) is just a new set of target rects.
+   The pictures are painted on one canvas, so moving them never makes the browser lay out or repaint the page.
+   The real buttons sit on top, invisible apart from their name labels, and take the clicks and the keyboard. */
+const layer = $('#tiles'), cv = $('#prints'), cx = cv.getContext('2d'), tiles = PROJECTS.map(p => {
+  const n = el('button', 'tile', `<span class="chip" style="background:${p.bg};color:${p.ink}"><b>${p.name}</b><span>${p.facts.Client || p.facts.About}</span></span>`);
   n.setAttribute('aria-label', `Open ${p.name}`); layer.append(n);
-  const t = { p, n, x: 0, y: 0, w: 100, h: 100, r: 0, s: 1, on: true }; n.onclick = () => hash(p.id); n.onpointerenter = n.onfocus = () => ready(p); return t; });
-const draw = t => { if (t.dw !== t.w) t.n.style.width = (t.dw = t.w) + 'px'; if (t.dh !== t.h) t.n.style.height = (t.dh = t.h) + 'px'; if (t.fast) t.ims.forEach(i => scale(i, t.w, t.h)); t.n.style.transform = `translate(${t.x}px,${t.y}px) rotate(${t.r}deg) scale(${t.s})`; };
-let filter = 'All', hot = null;
-/* get a tile ready to move from its size now to its next size */
-function glide(t, to) {
-  t.cool?.kill(); const sized = to.w && (Math.abs(to.w - t.w) > .5 || Math.abs(to.h - t.h) > .5);
-  if (!sized && !t.fast) return t.n.classList.add('mv');
-  t.fast = true; t.ims = $$('img', t.n); const w = to.w || t.w, h = to.h || t.h;
-  t.ims.forEach(i => { lay(i, t.w, t.h); lay(i, w, h); }); t.n.classList.add('fast'); draw(t);
+  const t = { p, n, chip: $('.chip', n), x: 0, y: 0, w: 100, h: 100, r: 0, s: 1, e: 1, th: 100, on: true }; n.onclick = () => hash(p.id); n.onfocus = () => ready(p); return t; });
+let filter = 'All', hot = null, dpr = 1, dirty = false, crisp = false, last = 0, tabs = false, cardArt = null;
+let rad = 16;
+/* draw() only notes the new place, paint() draws everything once per frame */
+const draw = t => { t.n.style.transform = `translate(${t.x + t.w * (1 - t.s) / 2}px,${t.y + t.h * (1 - t.s) / 2}px) scale(${t.s})`; t.chip.style.translate = `0 ${t.h - t.th}px`; dirty = true; crisp = false; last = gsap.ticker.frame; };
+function paint() {
+  if (!crisp && gsap.ticker.frame - last > 4) crisp = dirty = true; /* standing still: one more pass at the best quality */
+  if (!dirty) return; dirty = false;
+  cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, cv.width, cv.height); cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = crisp ? 'high' : 'medium';
+  for (const t of tiles) {
+    if (t.s < .004) continue;
+    /* a print in the folder keeps its angle, so it is one ready-made picture that only slides */
+    if (t.card && t.e === 1 && t.s === 1 && t.card.r === t.r && t.card.w === t.w) { const k = t.card, q = crisp ? Math.round : v => v; cx.setTransform(1, 0, 0, 1, 0, 0); cx.drawImage(k.b, q((t.x + t.w / 2) * dpr - k.b.width / 2), q((t.y + t.h / 2) * dpr - k.b.height / 2)); continue; }
+    const { w, h, e } = t, a = t.r * Math.PI / 180, c = Math.cos(a) * dpr * t.s, s = Math.sin(a) * dpr * t.s, i = 7 * e, R = Math.max(0, rad + (4 - rad) * e - i), l = -w / 2, o = -h / 2;
+    cx.setTransform(c, s, -s, c, (t.x + w / 2) * dpr, (t.y + h / 2) * dpr);
+    if (e > .01 && cardArt) { const f = cardArt, k = w / f.w, q = h / f.h; cx.globalAlpha = Math.min(1, e); cx.drawImage(f.c, l - f.m * k, o - f.m * q, (f.w + f.m * 2) * k, (f.h + f.m * 2) * q); cx.globalAlpha = 1; }
+    const b = t.flip || (e > .5 ? t.thumb : crisp && !hot && t.rest || t.big || t.thumb); if (!b) continue;
+    const k = Math.max(w / b.width, h / b.height); let sw = w / k, sh = h / k, sx = (b.width - sw) / 2, sy = (b.height - sh) / 2;
+    if (!e && Math.abs(k * dpr - 1) < .006) { sw = Math.min(b.width, Math.round(w * dpr)); sh = Math.min(b.height, Math.round(h * dpr)); sx = Math.round((b.width - sw) / 2); sy = Math.round((b.height - sh) / 2); } /* pixel for pixel */
+    cx.save(); cx.beginPath();
+    if (tabs && !e) { /* photo and name label meet without a sliver of photo around the label's corner */
+      const x1 = -l, y1 = -o, g = rad + 2; cx.moveTo(l + R, o); cx.arcTo(x1, o, x1, y1, R); cx.arcTo(x1, y1, l, y1, R); cx.lineTo(l + g, y1); cx.lineTo(l + g, y1 - g); cx.lineTo(l, y1 - g); cx.arcTo(l, o, x1, o, R); cx.closePath();
+    } else cx.roundRect ? cx.roundRect(l + i, o + i, w - i * 2, h - i * 2, R) : cx.rect(l + i, o + i, w - i * 2, h - i * 2);
+    cx.clip(); cx.drawImage(b, sx, sy, sw, sh, l, o, w, h); cx.restore();
+  }
 }
-const rest = t => { t.n.classList.remove('mv', 'fast'); if (!t.fast) return; t.fast = false; t.ims.forEach(i => { i.style.width = i.style.height = i.style.transform = ''; i.bw = 0; }); };
-const cool = t => { t.cool?.kill(); t.cool = gsap.delayedCall(.3, rest, [t]); };
-/* the full-size grid pictures load once the opening has played, and are decoded before they show */
+gsap.ticker.add(paint);
+
+/* pictures for the canvas, decoded and resized away from the main thread */
+async function art(url, w, ar) {
+  try { const b = await (await fetch(url)).blob(); try { return await createImageBitmap(b, w ? { resizeWidth: w, resizeHeight: Math.round(w / ar), resizeQuality: 'high' } : {}); } catch (e) { return await createImageBitmap(b); } }
+  catch (e) { const i = new Image(); i.src = url; await i.decode(); return i; }
+}
+const photo = (n, w) => { const [s, l, ar] = IMG[n], px = Math.min(Math.ceil(w * dpr), Math.max(s, l)); return art(px > s && l > s ? src(n) : small(n), px, ar); };
+const THUMBS = [240, 360, 540, 800];
+function fitCanvas() {
+  dpr = Math.min(devicePixelRatio || 1, 3); rad = css('--r'); const W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; cv.style.width = W / dpr + 'px'; cv.style.height = H / dpr + 'px'; }
+  /* a blank print with its shadow */
+  const { w, h } = folderRects()[0], m = 30, c = document.createElement('canvas'), x = c.getContext('2d'); c.width = Math.ceil((w + m * 2) * dpr); c.height = Math.ceil((h + m * 2) * dpr);
+  x.scale(dpr, dpr); x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = 18 * dpr; x.shadowOffsetY = 6 * dpr; x.fillStyle = '#f4f1ea'; x.beginPath(); x.roundRect ? x.roundRect(m, m, w, h, 4) : x.rect(m, m, w, h); x.fill();
+  cardArt = { c, w, h, m }; dirty = true;
+}
+/* small prints for the folder */
+const thumbs = () => { const { w, h } = folderRects()[0]; return Promise.all(tiles.map(async t => { const ar = IMG[t.p.tile][2], px = Math.max(w, h * ar) * dpr * 2;
+  if (t.tpx >= px * .98) return; t.tpx = px; t.thumb = await art(`img/cover/${t.p.tile}-${THUMBS.find(s => s >= px) || 800}.webp`); dirty = true; }).map(p => p.catch(() => {}))).then(cards); };
+/* shrinking and turning softens a photo a touch, this gives the detail back */
+function crispen(b, k) {
+  const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true }), W = c.width = b.width, H = c.height = b.height; x.drawImage(b, 0, 0);
+  const d = x.getImageData(0, 0, W, H), o = d.data, s = new Uint8ClampedArray(o), r = W * 4;
+  for (let y = 1; y < H - 1; y++) for (let i = y * r + 4, z = i + r - 8; i < z; i += 4) { if (s[i + 3] + s[i - 1] + s[i + 7] + s[i + 3 - r] + s[i + 3 + r] < 1275) continue; for (let j = i; j < i + 3; j++) o[j] = s[j] * (1 + 4 * k) - k * (s[j - 4] + s[j + 4] + s[j - r] + s[j + r]); }
+  x.putImageData(d, 0, 0); return c;
+}
+/* each print with its frame and shadow, turned to its angle at three times the size and shrunk once, which keeps it crisp */
+async function cards() {
+  const R = folderRects(), S = 3;
+  for (const [i, t] of tiles.entries()) { const { w, h, r } = R[i], b = t.thumb; if (!b || t.card && t.card.w === w && t.card.r === r && t.card.d === dpr) continue;
+    const a = r * Math.PI / 180, W = Math.ceil((w * Math.cos(a) + h * Math.abs(Math.sin(a)) + 64) * dpr), H = Math.ceil((h * Math.cos(a) + w * Math.abs(Math.sin(a)) + 72) * dpr), c = document.createElement('canvas'), x = c.getContext('2d'); c.width = W * S; c.height = H * S;
+    const box = (i, q) => { x.beginPath(); x.roundRect ? x.roundRect(i - w / 2, i - h / 2, w - i * 2, h - i * 2, q) : x.rect(i - w / 2, i - h / 2, w - i * 2, h - i * 2); };
+    x.imageSmoothingQuality = 'high'; x.translate(c.width / 2, c.height / 2); x.scale(dpr * S, dpr * S); x.rotate(a);
+    x.save(); x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = 18 * dpr * S; x.shadowOffsetX = 6 * Math.sin(-a) * dpr * S; x.shadowOffsetY = 6 * Math.cos(a) * dpr * S; x.fillStyle = '#f4f1ea'; box(0, 4); x.fill(); x.restore();
+    const k = Math.max(w / b.width, h / b.height), sw = w / k, sh = h / k; box(7, 0); x.clip(); x.drawImage(b, (b.width - sw) / 2, (b.height - sh) / 2, sw, sh, -w / 2, -h / 2, w, h);
+    try { t.card = { b: await createImageBitmap(crispen(await createImageBitmap(c, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' }), .1)), w, r, d: dpr }; } catch (e) { return; }
+    dirty = true; }
+}
+/* full-quality pictures for the grid: one at the widest a tile gets, one made exactly for the resting grid */
 let filled = false;
 function fill() {
-  if (filled) return; filled = true; const g = gridRects(), todo = tiles.slice();
-  const one = () => { const t = todo.shift(); if (!t) return; const i = $('img', t.n), b = g[t.p.id]; if (b) i.setAttribute('data-w-sizes', need(t.p.tile, b.w * 1.25, b.h * 1.25) + 'px');
-    return wake(t.n).then(() => { t.n.classList.add('got'); return one(); }); };
-  return Promise.all([one(), one(), one()]);
+  filled = true; const was = [hot, filter]; filter = 'All'; hot = null; const g = gridRects(), todo = tiles.map(t => { const n = t.p.tile; hot = t.p.id; const b = gridRects()[hot]; return [t, need(n, g[hot].w, g[hot].h), need(n, b.w, b.h)]; }); [hot, filter] = was;
+  const one = async () => { const j = todo.shift(); if (!j) return; const [t, r, b] = j;
+    if (!(t.bw >= b * .98)) { t.bw = b; t.big = await photo(t.p.tile, b).catch(() => t.big); }
+    if (t.rw !== r) { t.rw = r; t.rest = null; t.rest = await photo(t.p.tile, r).catch(() => null); }
+    dirty = true; return one(); };
+  return Promise.all([one(), one()]);
 }
+/* the filtered grids show fewer, larger tiles, which need a larger picture */
+const widen = () => tiles.forEach(async t => { const r = spots?.[t.p.id], b = r && need(t.p.tile, r.w, r.h) * (filter === 'All' ? 1 : 1.25); if (!r || b <= t.bw * 1.02) return; t.bw = b; const f = await photo(t.p.tile, b).catch(() => null); if (f && t.bw === b) { t.big = f; dirty = true; crisp = false; } });
+/* a loose copy of a tile's picture, for the trip into a project and back */
+const copyOf = t => { const b = t.big || t.thumb, c = document.createElement('canvas'); if (b) { c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); } return c; };
+const rectOf = t => ({ left: t.x, top: t.y, right: t.x + t.w, bottom: t.y + t.h, width: t.w, height: t.h });
 
 function gridRects() {
   const top = css('--strip'), pad = css('--pad'), gap = css('--gap'), bar = phone() ? 46 : 42;
@@ -126,36 +185,50 @@ function gridRects() {
   const track = (a, size) => { const u = (size - gap * (a.length - 1)) / a.reduce((x, y) => x + y); let p = 0; return a.map(f => { const o = [p, f * u]; p += f * u + gap; return o; }); };
   const C = track(cw, W), R = track(rh, H), out = {};
   for (const id in L.at) { const [c, r, w, hh] = L.at[id], a = C[c - 1], b = C[c + w - 2], d = R[r - 1], e = R[r + hh - 2];
-    out[id] = { x: X + a[0], y: Y + d[0], w: b[0] + b[1] - a[0], h: e[0] + e[1] - d[0], r: 0, s: 1 }; }
+    const q = v => Math.round(v * dpr) / dpr, x = q(X + a[0]), y = q(Y + d[0]); out[id] = { x, y, w: q(X + b[0] + b[1]) - x, h: q(Y + e[0] + e[1]) - y, r: 0, s: 1, e: 0 }; }
   return out;
 }
 function folderRects(lift = 0) {
   const fw = css('--fw'), fh = css('--fh'), x0 = innerWidth / 2 - fw / 2, y0 = innerHeight / 2 - fh * .36, w = fw * .235, h = w * 1.22;
   return tiles.map((t, i) => { const k = i / (tiles.length - 1), up = [.17, .27, .2, .32, .22, .3, .18, .26, .2][i];
-    return { x: x0 + fw * (phone() ? .2 + k * .54 : .12 + k * .4), y: y0 - fh * (up + lift) + Math.abs(k - .5) * fh * .06, w, h, r: (k - .45) * 15 + (i % 2 ? 2 : -2), s: 1 }; });
+    return { x: x0 + fw * (phone() ? .2 + k * .54 : .12 + k * .4), y: y0 - fh * (up + lift) + Math.abs(k - .5) * fh * .06, w, h, r: (k - .45) * 15 + (i % 2 ? 2 : -2), s: 1, e: 1 }; });
 }
-const move = (t, to, o = {}) => { glide(t, to); return gsap.to(t, { ...to, duration: .75, ease: 'expo.out', overwrite: true, onUpdate: draw, onUpdateParams: [t], ...o, onComplete: () => { o.onComplete?.(); cool(t); } }); };
+const move = (t, to, o = {}) => { if (to.w && t.th !== to.h) { t.th = to.h; t.n.style.height = to.h + 'px'; } if (to.w) t.n.style.width = to.w + 'px'; draw(t);
+  return gsap.to(t, { ...to, duration: .75, ease: 'expo.out', overwrite: true, onUpdate: draw, onUpdateParams: [t], ...o }); };
+/* put a tile somewhere at once */
+const place = (t, r) => { gsap.killTweensOf(t); Object.assign(t, r); t.th = t.h; t.n.style.width = t.w + 'px'; t.n.style.height = t.h + 'px'; draw(t); };
 function settle(o = {}) {
-  const g = gridRects();
+  const g = spots = gridRects();
   tiles.forEach((t, i) => { const r = g[t.p.id]; const back = r && !t.on; t.on = !!r; t.n.style.visibility = '';
     t.n.tabIndex = r ? 0 : -1; t.n.style.pointerEvents = r ? '' : 'none';
-    if (r) { if (back) { Object.assign(t, r, { s: 0 }); } move(t, r, { ...o, delay: (o.each || 0) * i }); }
+    if (r) { if (back) place(t, { ...r, s: 0 }); move(t, r, { ...o, delay: (o.each || 0) * i }); }
     else move(t, { s: 0 }, { duration: .4, ease: 'power3.in', onComplete: () => t.n.style.visibility = 'hidden' }); });
 }
 
-/* hover: tracks widen, then the tile flips through the project */
-let peek;
+/* hover: tracks widen, then the tile flips through the project.
+   The tile is found from where the tiles are heading, and only when the mouse itself moves, so tiles sliding under a
+   still mouse can't set each other off */
+let peek, dwell, cooling, spots = null;
+function unpeek() { clearInterval(peek); clearTimeout(dwell); tiles.forEach(t => { if (t.flip) { t.flip = null; dirty = true; } }); }
 function heat(id) {
-  if (hot === id || touch) return; clearInterval(peek); $$('.pk.on').forEach(i => i.classList.remove('on'));
-  hot = id; tiles.forEach(t => t.n.classList.toggle('hot', t.p.id === id)); settle({ duration: .9 });
-  const t = tiles.find(t => t.p.id === id); if (!t || calm) return;
-  if (!t.pk) t.pk = t.p.peek.map(n => { $('.chip', t.n).insertAdjacentHTML('beforebegin', pic(n, '', need(n, t.n.offsetWidth * 1.3, t.n.offsetHeight * 1.3) + 'px')); const i = $('.chip', t.n).previousElementSibling; i.className = 'pk'; return i; }), t.fast && glide(t, gridRects()[id]);
-  let k = 0; peek = setInterval(() => { const c = k++ % (t.pk.length + 1); t.pk.forEach((i, j) => i.classList.toggle('on', j === c && i.complete)); }, 750);
+  if (hot === id || touch) return; unpeek();
+  hot = id; tiles.forEach(t => t.n.classList.toggle('hot', t.p.id === id)); settle({ duration: .8 });
+  const t = tiles.find(t => t.p.id === id); if (!t) return;
+  dwell = setTimeout(async () => { /* only once the mouse has rested here */
+    ready(t.p); if (calm) return;
+    t.pk ??= Promise.all(t.p.peek.map(n => photo(n, need(n, t.w, t.h)).catch(() => null))); const pk = (await t.pk).filter(Boolean); if (hot !== id || !P.hidden || state.page !== 'work') return;
+    let k = 0; const flip = () => { t.flip = pk[k++ % (pk.length + 1)] || null; dirty = true; }; clearInterval(peek); peek = setInterval(flip, 750);
+  }, 850);
 }
-tiles.forEach(t => { t.n.addEventListener('mouseenter', () => state.page === 'work' && !state.busy && heat(t.p.id)); });
-$('#work').addEventListener('mouseenter', e => heat(null));
-document.addEventListener('mouseleave', () => heat(null));
-$$('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; hot = null; $$('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === b)); settle({ duration: .9, each: .02 }); });
+let mouse = null;
+addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; if (!mouse) requestAnimationFrame(() => { const m = mouse; mouse = null; seek(m.clientX, m.clientY, m.target); }); mouse = e; }, { passive: true });
+function seek(x, y, over) {
+  if (state.page !== 'work' || state.busy || !P.hidden || !Z.hidden) return;
+  const g = spots, m = css('--gap') / 2 + 1; let id = null; if (g && !over.closest?.('#strip,.filters')) for (const k in g) { const r = g[k]; if (x >= r.x - m && x <= r.x + r.w + m && y >= r.y - m && y <= r.y + r.h + m) { id = k; break; } }
+  clearTimeout(cooling); if (id) heat(id); else if (hot) cooling = setTimeout(heat, 120, null);
+}
+document.addEventListener('mouseleave', () => { clearTimeout(cooling); if (state.page === 'work' && !state.busy) cooling = setTimeout(heat, 120, null); });
+$$('[data-f]').forEach(b => b.onclick = () => { unpeek(); filter = b.dataset.f; hot = null; tiles.forEach(t => t.n.classList.remove('hot')); $$('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === b)); settle({ duration: .9, each: .02 }); widen(); });
 
 /* ------------------------------------------------ cover */
 function size() {
@@ -163,18 +236,21 @@ function size() {
   document.documentElement.style.setProperty('--fw', fw + 'px'); document.documentElement.style.setProperty('--fh', fw * (phone() ? .92 : .58) + 'px');
 }
 const pol = $('#polaroid'), front = $('.front'), fF = $('#f-front'), fB = $('#f-back'), work = $('#work');
+let intro = null;
 function toCover(first) {
-  state.page = 'cover'; document.body.classList.add('at-cover'); hot = null; filter = 'All';
+  state.page = 'cover'; document.body.classList.add('at-cover'); unpeek(); tabs = false; hot = null; filter = 'All'; tiles.forEach(t => t.n.classList.remove('hot'));
   $$('[data-f]').forEach(x => x.setAttribute('aria-pressed', x.dataset.f === 'All'));
   tiles.forEach(t => { t.on = true; t.n.tabIndex = -1; t.n.style.visibility = ''; });
   [fF, fB, pol].forEach(n => n.hidden = false); $('#open').tabIndex = 0;
-  const R = folderRects(), tl = gsap.timeline();
+  const R = folderRects(), tl = intro = gsap.timeline({ paused: !!first, onComplete: () => { intro = null; if (!touch && fF.matches(':hover')) peekFolder(.09); } });
   if (first) {
-    tiles.forEach((t, i) => { Object.assign(t, R[i], { y: R[i].y + css('--fh') * .6 }); draw(t); t.n.classList.add('mv'); });
+    tiles.forEach((t, i) => { place(t, { ...R[i], y: R[i].y + css('--fh') * .6 }); });
     gsap.set(work, { yPercent: 101 }); gsap.set(pol, { rotation: -5 }); layer.style.visibility = 'hidden'; /* the prints wait inside until the folder has landed */
     tl.set(layer, { visibility: '' }, .72).from([fB, fF], { y: innerHeight * .9, duration: 1.1, ease: 'expo.out' }, 0)
       .from(pol, { y: -innerHeight, rotation: 14, duration: .9, ease: 'expo.out' }, .35);
-    tiles.forEach((t, i) => tl.to(t, { y: R[i].y, duration: .9, ease: 'back.out(1.5)', onUpdate: draw, onUpdateParams: [t], onComplete: cool, onCompleteParams: [t] }, .75 + i * .045));
+    tiles.forEach((t, i) => tl.to(t, { y: R[i].y, duration: .9, ease: 'back.out(1.5)', onUpdate: draw, onUpdateParams: [t] }, .75 + i * .045));
+    /* everything is painted once off screen before it starts to move */
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => tl.play(), 160)));
   } else {
     gsap.set(front, { rotationX: 0 }); gsap.set(pol, { rotation: -5 });
     tl.to(work, { yPercent: 101, duration: .8, ease: 'expo.inOut' }, 0)
@@ -185,10 +261,10 @@ function toCover(first) {
 }
 function openFolder(quick) {
   state.page = 'work'; const done = () => { [fF, fB, pol].forEach(n => n.hidden = true); gsap.set([fF, fB, pol], { y: 0 }); state.busy = false; };
-  gsap.killTweensOf([fF, fB, pol, work, front]); $('#open').tabIndex = -1;
-  if (quick) { document.body.classList.remove('at-cover'); gsap.set(work, { yPercent: 0 }); const g = gridRects(); tiles.forEach(t => { gsap.killTweensOf(t); rest(t); Object.assign(t, g[t.p.id]); draw(t); t.n.tabIndex = 0; }); return done(); }
-  state.busy = true; fill();
-  tiles.forEach((t, i) => { const up = folderRects(.28)[i]; t.cool?.kill(); t.n.classList.add('mv'); gsap.to(t, { y: up.y, duration: .4, delay: i * .015, ease: 'power3.out', overwrite: true, onUpdate: draw, onUpdateParams: [t] }); });
+  intro?.kill(); intro = null; layer.style.visibility = ''; gsap.killTweensOf([fF, fB, pol, work, front]); $('#open').tabIndex = -1;
+  if (quick) { document.body.classList.remove('at-cover'); gsap.set(work, { yPercent: 0 }); const g = spots = gridRects(); tiles.forEach(t => { place(t, g[t.p.id]); t.n.tabIndex = 0; }); tabs = true; if (!filled) fill(); return done(); }
+  state.busy = true; if (!filled) fill(); gsap.delayedCall(1.75, () => { if (state.page !== 'cover') { tabs = true; dirty = true; } });
+  tiles.forEach((t, i) => { const up = folderRects(.28)[i]; gsap.to(t, { y: up.y, duration: .4, delay: i * .015, ease: 'power3.out', overwrite: true, onUpdate: draw, onUpdateParams: [t] }); });
   gsap.timeline({ onComplete: done })
     .to(front, { rotationX: -72, duration: .55, ease: 'power3.in' }, .05)
     .to(pol, { y: innerHeight, rotation: -24, duration: .7, ease: 'power3.in' }, .1)
@@ -197,8 +273,8 @@ function openFolder(quick) {
     .fromTo(work, { yPercent: 101 }, { yPercent: 0, duration: .95, ease: 'expo.out' }, .62);
 }
 fF.onclick = () => hash('work');
-if (!touch) { fF.onmouseenter = () => peekFolder(.09); fF.onmouseleave = () => peekFolder(0); }
-const peekFolder = l => state.page === 'cover' && folderRects(l).forEach((r, i) => move(tiles[i], r, { duration: .6, ease: 'back.out(2)', delay: i * .012 }));
+let away; if (!touch) { fF.onmouseenter = () => { clearTimeout(away); peekFolder(.09); }; fF.onmouseleave = () => { clearTimeout(away); away = setTimeout(peekFolder, 90, 0); }; }
+const peekFolder = l => state.page === 'cover' && !intro && folderRects(l).forEach((r, i) => move(tiles[i], r, { duration: .6, ease: 'back.out(2)', delay: i * .012 }));
 
 /* ------------------------------------------------ sheets */
 let z = 20;
@@ -206,9 +282,9 @@ function show(name) {
   const from = state.page; if (from === name) return;
   const cur = $('#' + from), next = $('#' + name);
   if (from === 'cover') { openFolder(true); if (name === 'work') return; }
-  $$('.pk.on').forEach(i => i.classList.remove('on')); clearInterval(peek);
+  unpeek(); clearTimeout(cooling);
   state.page = name;
-  if (name === 'work') { hot = null; settle({ duration: .01 }); gsap.to(cur, { yPercent: 101, duration: .7, ease: 'expo.inOut', onComplete: () => { cur.hidden = true; } }); return; }
+  if (name === 'work') { hot = null; tiles.forEach(t => t.n.classList.remove('hot')); settle({ duration: .01 }); gsap.to(cur, { yPercent: 101, duration: .7, ease: 'expo.inOut', onComplete: () => { cur.hidden = true; } }); return; }
   next.hidden = false; next.scrollTop = 0; next.style.zIndex = Math.min(++z, 29); if (z > 28) { z = 21; if (cur && cur.id !== 'cover') cur.style.zIndex = 20; next.style.zIndex = 21; }
   gsap.fromTo(next, { yPercent: 101 }, { yPercent: 0, duration: .85, ease: 'expo.out', overwrite: true, onComplete: () => { $$('.sheet').forEach(s => { if (s !== next && s.id !== 'work') s.hidden = true; }); } });
   if (name === 'about') {
@@ -241,13 +317,13 @@ const single = b => b.cells.filter(c => c.d).length === 1;
 /* fetch pictures of projects nobody has opened yet, most likely first. Steps aside when a project is pointed at or opened */
 const kept = new Map(), thrifty = navigator.connection?.saveData; let line = [], going = [], hold = false;
 const fetchAhead = () => { if (state.busy) return setTimeout(fetchAhead, 400); while (!hold && going.length < 4 && line.length) { const job = line.shift(), [k, start] = job; if (kept.has(k)) continue;
-  const i = new Image(); i.fetchPriority = 'low'; kept.set(k, i); start(i); going.push(job); i.decode().catch(() => {}).then(() => { if (going.includes(job)) { going = going.filter(g => g !== job); fetchAhead(); } }); } };
+  const i = new Image(); i.fetchPriority = 'low'; kept.set(k, i); start(i); going.push(job); new Promise(r => { i.onload = i.onerror = r; }).then(() => { if (job[2]) i.decode().catch(() => {}); if (going.includes(job)) { going = going.filter(g => g !== job); fetchAhead(); } }); } };
 const makeWay = keep => { const off = going.filter(([k]) => !keep.includes(k)); going = going.filter(g => !off.includes(g));
   off.forEach(([k]) => { const i = kept.get(k); kept.delete(k); i.removeAttribute('srcset'); i.removeAttribute('src'); }); line.push(...off); };
 const sized = (n, sizes) => [n, i => { i.sizes = sizes; i.srcset = /srcset="([^"]*)"/.exec(set(n))[1]; i.src = small(n); }], whole = n => [n, i => { i.src = src(n); }];
 const shots = (p, upto = 9) => [sized(p.hero, p.out ? OUT : BIG), ...(p.out ? [whole(p.out.over)] : []), ...p.boards.slice(0, upto).flatMap(b => b.cells.flatMap(c => { const r = room(c, single(b)); if (!r) return [];
   return c.i ? [sized(c.i, need(c.i, ...r) + 'px')] : c.f ? [...(c.beside ? [whole(c.beside)] : []), ...Array.from({ length: c.n }, (_, k) => whole(c.f + '_f' + k))] : c.pop || c.disc ? [whole(c.pop || c.disc)] : []; }))];
-const ready = (p, upto) => { if (thrifty) return; const s = shots(p, upto); if (s.every(([k]) => kept.has(k))) return; makeWay(s.map(([k]) => k)); line = [...s, ...line]; fetchAhead(); };
+const ready = (p, upto) => { if (thrifty) return; const s = shots(p, upto); if (s.every(([k]) => kept.has(k))) return; s[0][2] = true; makeWay(s.map(([k]) => k)); line = [...s, ...line]; fetchAhead(); };
 
 function cell(c, alone) {
   const r = room(c, alone) || [0, 0];
@@ -327,8 +403,8 @@ function openProject(id) {
     const ghost = P.cloneNode(true); ghost.id = ''; ghost.style.cssText += ';position:fixed;inset:0;z-index:39;overflow:hidden'; document.body.append(ghost);
     $$('.board', ghost).forEach(b => { if (!b.classList.contains('on')) b.remove(); }); gsap.to(ghost, { y: -innerHeight * .3, duration: .95, ease: 'expo.inOut', onComplete: () => ghost.remove() });
     r = { top: innerHeight, right: innerWidth, bottom: innerHeight, left: 0 };
-  } else if (!r) r = state.page === 'work' && t.on ? t.n.getBoundingClientRect() : { top: innerHeight, right: innerWidth, bottom: innerHeight, left: 0 };
-  state.project = id; clearInterval(peek); P.hidden = false; P.classList.add('mv'); build(p); lock = true;
+  } else if (!r) r = state.page === 'work' && t.on ? rectOf(t) : { top: innerHeight, right: innerWidth, bottom: innerHeight, left: 0 };
+  state.project = id; unpeek(); clearTimeout(cooling); P.hidden = false; P.classList.add('mv'); build(p); lock = true;
   document.title = `${p.name}, Raghav Goyal`;
   gsap.killTweensOf(P); const m = $('.hero img', P);
   if (!swap && t.on && state.page === 'work') fly(p, r, frame().getBoundingClientRect(), .95);
@@ -340,16 +416,16 @@ function openProject(id) {
 }
 /* the tile picture travels to its place in the project, and back */
 function fly(p, a, b, d, back) {
-  const h = $('.hero', P), f = el('div', 'fly', pic(p.hero) + (p.tile === p.hero ? '' : pic(p.tile))), i2 = $$('img', f)[1]; P.append(f); h.style.visibility = 'hidden';
+  const h = $('.hero', P), f = el('div', 'fly', pic(p.hero)), i2 = copyOf(tiles.find(t => t.p === p)); f.append(i2); P.append(f); h.style.visibility = 'hidden';
   const box = r => ({ left: r.left, top: r.top, width: r.width ?? r.right - r.left, height: r.height ?? r.bottom - r.top });
   grow(f, box(a), box(b), { duration: d, ease: 'expo.inOut', onComplete: () => { if (!back) { h.style.visibility = ''; f.remove(); } } });
-  if (i2) gsap.fromTo(i2, { opacity: back ? 0 : 1 }, { opacity: back ? 1 : 0, duration: d * .3, delay: d * .4 });
+  gsap.fromTo(i2, { opacity: back ? 0 : 1 }, { opacity: back ? 1 : 0, duration: d * .3, delay: d * .4 });
 }
 function closeProject() {
   if (P.hidden) return; const id = state.project; state.project = null; hot = null; document.title = 'Raghav Goyal, brand identity and packaging';
   tiles.forEach(t => t.n.classList.remove('hot')); settle({ duration: .01 }); lock = true; const g = gridRects()[id], home = state.page === 'work' && g;
   const r = home ? { left: g.x, top: g.y, right: g.x + g.w, bottom: g.y + g.h } : { top: innerHeight, right: innerWidth, bottom: innerHeight, left: 0 };
-  if (home && !at) fly(byId[id], frame().getBoundingClientRect(), r, .75, true); else if (home) { const c = el('div', 'fly', pic(byId[id].tile)); P.append(c); const q = { left: r.left, top: r.top, width: g.w, height: g.h }; grow(c, q, q, { duration: .01 }); gsap.fromTo(c, { opacity: 0 }, { opacity: 1, duration: .3, delay: .2 }); }
+  if (home && !at) fly(byId[id], frame().getBoundingClientRect(), r, .75, true); else if (home) { const c = el('div', 'fly'); c.append(copyOf(tiles.find(t => t.p.id === id))); P.append(c); const q = { left: r.left, top: r.top, width: g.w, height: g.h }; grow(c, q, q, { duration: .01 }); gsap.fromTo(c, { opacity: 0 }, { opacity: 1, duration: .3, delay: .2 }); }
   P.classList.add('mv'); gsap.killTweensOf(P); gsap.fromTo(P, { clipPath: `inset(0px 0px 0px 0px round 0px)` }, { clipPath: clip(r), duration: .75, ease: 'expo.inOut', onComplete: () => {
     const end = () => { P.hidden = true; P.classList.remove('mv'); P.innerHTML = ''; gsap.set(P, { clearProps: 'clipPath,opacity' }); lock = false; };
     home ? gsap.to(P, { opacity: 0, duration: .18, onComplete: end }) : end(); keys && tiles.find(t => t.p.id === id).n.focus({ preventScroll: true }); } });
@@ -407,14 +483,18 @@ function route(h, first) {
 const mark = p => $$('.tab').forEach(t => t.dataset.go === p ? t.setAttribute('aria-current', 'page') : t.removeAttribute('aria-current'));
 $$('[data-go]').forEach(b => b.onclick = () => hash(b.dataset.go));
 addEventListener('popstate', e => { const typed = location.hash.slice(1), h = typed || e.state?.h || ''; if (typed) plain('replaceState', h); if (h !== now) route(h); });
-let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { size(); fit(); if (state.page === 'cover') folderRects().forEach((r, i) => move(tiles[i], r, { duration: .3 })); else settle({ duration: .3 }); }, 80); });
+let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { size(); fitCanvas(); fit(); thumbs(); if (filled) fill().then(widen); if (state.page === 'cover') folderRects().forEach((r, i) => move(tiles[i], r, { duration: .3 })); else settle({ duration: .3 }); }, 80); });
 
-size();
+size(); fitCanvas();
 const start = () => { const to = byId[location.hash.slice(1)] ? location.hash.slice(1) : ''; plain('replaceState', to); /* only links to one project skip the cover */
-  size(); document.body.classList.remove('wait'); route(to, true); setTimeout(fill, to ? 0 : 2200);
+  size(); document.body.classList.remove('wait'); route(to, true); setTimeout(() => filled || fill(), to ? 0 : 2600);
   const ahead = () => setTimeout(() => { line.push(...PROJECTS.flatMap(p => shots(p, 1)), ...PROJECTS.flatMap(p => shots(p))); fetchAhead(); }, 3500);
   if (!thrifty && !phone()) document.readyState === 'complete' ? ahead() : addEventListener('load', ahead); };
 /* the opening waits until everything in it is ready to draw, so nothing pops in halfway */
 const grains = ['folder', 'desk'].map(n => { const i = new Image(); i.src = `img/grain-${n}.png`; return i; });
-Promise.race([Promise.all([...['40px "League Gothic"', 'italic 20px "Instrument Serif"', '14px "PT Mono"', '16px "Inter Tight"', '500 16px "Inter Tight"'].map(f => document.fonts.load(f)), ...[...tiles.map(t => $('.thumbpic', t.n)), $('#polaroid img'), ...grains].map(i => i.decode().catch(() => {}))]), new Promise(r => setTimeout(r, 4000))]).then(start);
+Promise.race([Promise.all([...['40px "League Gothic"', 'italic 20px "Instrument Serif"', '14px "PT Mono"', '16px "Inter Tight"', '500 16px "Inter Tight"'].map(f => document.fonts.load(f)), thumbs(), ...[$('#polaroid img'), ...grains].map(i => i.decode().catch(() => {}))]), new Promise(r => setTimeout(r, 4000))]).then(start);
+/* add ?fps to the address to see how smoothly this computer draws the page */
+if (/[?&]fps/.test(location.search)) { const o = el('div', 'fps'); document.body.append(o); let f = [], g = ''; try { const w = document.createElement('canvas').getContext('webgl'), x = w.getExtension('WEBGL_debug_renderer_info'); g = w.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : w.RENDERER); } catch (e) { g = 'no graphics card in use'; }
+  let q = performance.now(), low = 999, bad = 0; const tick = n => { f.push(n - q); q = n; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+  setInterval(() => { if (!f.length) return; const s = f.reduce((a, b) => a + b), v = Math.round(1000 * f.length / s), m = Math.round(Math.max(...f)); f = []; low = Math.min(low, v); bad = Math.max(bad, m); o.textContent = `${v} frames a second, longest ${m} ms | lowest ${low}, longest so far ${bad} ms | ${innerWidth}x${innerHeight} at ${devicePixelRatio} | ${g}`; }, 500); }
 })();
